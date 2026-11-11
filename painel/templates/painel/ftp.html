@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gerenciador FTP</title>
+<style>
+body {font-family:Arial,sans-serif;background:#f1f5f9;margin:0;padding:30px;color:#1e293b}
+main {max-width:850px;margin:auto}
+section {background:white;padding:25px;border-radius:12px;margin-top:20px}
+h1 {color:#1d4ed8}
+button {background:#2563eb;color:white;border:0;padding:12px;border-radius:8px;cursor:pointer}
+input {margin:15px 0}
+li {padding:10px;border-bottom:1px solid #e2e8f0}
+a {color:#2563eb}
+.erro {color:#b91c1c}
+</style>
+</head>
+<body>
+<main>
+<a href="/">← Voltar ao painel</a>
+<h1>Gerenciador FTP</h1>
+<p>Comunicação real com o servidor vsftpd.</p>
+
+<section>
+<h2>Enviar arquivo</h2>
+<form method="post" action="{% url 'upload_ftp' %}" enctype="multipart/form-data">
+{% csrf_token %}
+<input type="file" name="arquivo" required>
+<button type="submit">Enviar pelo FTP</button>
+</form>
+</section>
+
+<section>
+<h2>Arquivos disponíveis</h2>
+{% if erro %}<p class="erro">{{ erro }}</p>{% endif %}
+{% for mensagem in messages %}
+<p>{{ mensagem }}</p>
+{% endfor %}
+<ul>
+{% for arquivo in arquivos %}
+<li>
+{{ arquivo }}
+<a href="{% url 'download_ftp' arquivo %}">Baixar</a>
+{% if user.is_superuser %}
+<form method="post" action="{% url 'publicar_ftp' %}" style="display:inline; margin-left:15px;">
+{% csrf_token %}
+<input type="hidden" name="nome" value="{{ arquivo }}">
+<button type="submit">Publicar no Apache</button>
+</form>
+{% endif %}
+
+</li>
+{% empty %}
+<li>Nenhum arquivo encontrado.</li>
+{% endfor %}
+</ul>
+</section>
+</main>
+</body>
+</html>

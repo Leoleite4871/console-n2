@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Administração SSH — Console N2</title>
+<style>
+body{
+    font-family:Arial,sans-serif;
+    background:#f1f5f9;
+    color:#1e293b;
+    margin:0;
+    padding:25px;
+}
+main{max-width:950px;margin:auto}
+h1{color:#1d4ed8}
+section{
+    background:white;
+    padding:25px;
+    border-radius:12px;
+    margin-top:20px;
+}
+button{
+    background:#2563eb;
+    color:white;
+    border:0;
+    padding:14px 20px;
+    border-radius:8px;
+    cursor:pointer;
+    margin:5px;
+}
+button:hover{background:#1d4ed8}
+pre{
+    background:#0f172a;
+    color:#86efac;
+    padding:20px;
+    border-radius:8px;
+    white-space:pre-wrap;
+    overflow-wrap:anywhere;
+}
+.erro{color:#dc2626}
+a{color:#2563eb}
+</style>
+</head>
+<body>
+<main>
+<a href="/">Voltar ao painel</a>
+
+<h1>Administração SSH</h1>
+<p>Consultas remotas ao servidor Debian via Paramiko.</p>
+
+<section>
+<h2>Operações disponíveis</h2>
+
+<form method="post">
+{% csrf_token %}
+<button name="operacao" value="hostname">Consultar hostname</button>
+<button name="operacao" value="sistema">Consultar sistema</button>
+<button name="operacao" value="uptime">Consultar tempo ativo</button>
+<button name="operacao" value="usuario">Consultar usuário</button>
+</form>
+</section>
+
+{% if erro %}
+<section>
+<p class="erro">{{ erro }}</p>
+</section>
+{% endif %}
+
+{% for operacao, resultado in resultados.items %}
+<section>
+<h2>Resultado: {{ operacao }}</h2>
+<pre>{{ resultado }}</pre>
+</section>
+{% endfor %}
+
+
+<section>
+<h2>Gerenciamento do hostname</h2>
+<p>Alteração controlada do nome do servidor Debian.</p>
+
+<form method="post" action="{% url 'gerenciar_hostname' %}">
+{% csrf_token %}
+<button type="submit" name="acao" value="alterar">
+Alterar para debian-n2
+</button>
+<button type="submit" name="acao" value="restaurar">
+Restaurar debian-servidor
+</button>
+</form>
+</section>
+
+{% for mensagem in messages %}
+<section><p>{{ mensagem }}</p></section>
+{% endfor %}
+
+</main>
+</body>
+</html>

@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Console N2 | Painel</title>
+    <style>
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background: #f1f5f9;
+            color: #1e293b;
+        }
+
+        header {
+            background: #0f172a;
+            color: white;
+            padding: 22px;
+        }
+
+        header h1 { margin: 0 0 8px; }
+
+        nav {
+            background: #1e293b;
+            padding: 15px;
+        }
+
+        nav a {
+            color: white;
+            text-decoration: none;
+            margin-right: 20px;
+        }
+
+        main {
+            max-width: 1100px;
+            margin: 30px auto;
+            padding: 0 20px;
+        }
+
+        .cards {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+            gap: 20px;
+        }
+
+        .card {
+            background: white;
+            border-radius: 12px;
+            padding: 24px;
+            box-shadow: 0 3px 12px #0001;
+        }
+
+        .card h3 { margin-top: 0; }
+
+        .status {
+            color: #64748b;
+            font-weight: bold;
+        }
+
+        button {
+            padding: 10px 18px;
+            background: #2563eb;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+    </style>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
+</head>
+<body>
+
+<header>
+    <h1>Console de Administração de Serviços</h1>
+    <p>Laboratório de Redes II — N2</p>
+    <p>Usuário: {{ request.user.username }}</p>
+<form method="post" action="{% url 'logout' %}">
+    {% csrf_token %}
+    <button type="submit">Sair da conta</button>
+</form>
+</header>
+
+<nav aria-label="Navegação principal">
+    <a href="/">Visão geral</a>
+    <a href="#servicos">Serviços</a>
+    <a href="#ftp">FTP</a>
+    <a href="#email">E-mail</a>
+    <a href="#ssh">SSH</a>
+    <a href="#monitoramento">Monitoramento</a>
+</nav>
+
+<main>
+    <h2>Visão geral do servidor</h2>
+    <p>Servidor Debian — 192.168.100.10</p>
+
+    <div class="cards">
+        <section class="card" id="servicos">
+            <h3>Serviços</h3>
+            <p>Apache, FTP, SMTP, IMAP e SSH</p>
+            <p class="status">Monitoramento pendente</p>
+        </section>
+
+        <section class="card" id="ftp">
+            <h3>Arquivos / FTP</h3>
+            <p>Envio, listagem e download de arquivos.</p>
+            <p class="status">Módulo implementado</p>
+        </section>
+
+        <section class="card" id="email">
+            <h3>E-mail</h3>
+            <p>Envio e leitura de mensagens.</p>
+            <p class="status">Módulo implementado</p>
+        </section>
+
+        <section class="card" id="ssh">
+            <h3>SSH</h3>
+            <p>Administração remota do servidor.</p>
+            <p class="status">Módulo implementado</p>
+        </section>
+
+        <section class="card" id="monitoramento">
+            <h3>Monitoramento</h3>
+            <p>CPU, memória, disco e disponibilidade.</p>
+            <p><strong>CPU:</strong> <span id="cpu">{{ cpu }}</span>%</p>
+<p><strong>Memória RAM:</strong> <span id="memoria">{{ memoria }}</span>%</p>
+<p><strong>Disco:</strong> <span id="disco">{{ disco }}</span>%</p>
+        </section>
+
+        <section class="card">
+            <h3>Logs</h3>
+            <p>Consulta aos registros dos serviços.</p>
+            <p class="status">Módulo implementado</p>
+        </section>
+    </div>
+<section class="card" style="margin-top: 25px;">
+    <h2>Histórico de monitoramento</h2>
+    <p>Consumo de CPU e memória RAM em tempo real.</p>
+
+    <div style="height: 250px;">
+        <canvas id="graficoCPU"></canvas>
+    </div>
+
+    <div style="height: 250px; margin-top: 25px;">
+        <canvas id="graficoMemoria"></canvas>
+    </div>
+</section>
+</main>
+<script>
+    async function atualizarMonitoramento() {
+        try {
+            const resposta = await fetch('/api/monitoramento/');
+
+            if (!resposta.ok) {
+                throw new Error('Falha ao consultar monitoramento');
+            }
+
+            const dados = await resposta.json();
+
+            document.getElementById('cpu').textContent = dados.cpu;
+            document.getElementById('memoria').textContent = dados.memoria;
+            document.getElementById('disco').textContent = dados.disco;
+
+        } catch (erro) {
+            console.error('Erro no monitoramento:', erro);
+        }
+    }
+
+    const criarGrafico = (id, nome) => new Chart(
+    document.getElementById(id),
+    {
+        type: 'line',
+        data: {
+            labels: [],
+            datasets: [{
+                label: nome + ' (%)',
+                data: [],
+                borderColor: '#2563eb',
+                tension: 0.3
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            scales: {
+                y: { min: 0, max: 100 }
+            }
+        }
+    }
+);
+
+const graficoCPU = criarGrafico('graficoCPU', 'CPU');
+const graficoMemoria = criarGrafico('graficoMemoria', 'Memória RAM');
+
+async function atualizarGraficos() {
+    try {
+        const resposta = await fetch('/api/monitoramento/');
+        if (!resposta.ok) throw new Error('Falha na API');
+
+        const dados = await resposta.json();
+        const horario = new Date().toLocaleTimeString('pt-BR');
+
+        document.getElementById('cpu').textContent = dados.cpu;
+        document.getElementById('memoria').textContent = dados.memoria;
+        document.getElementById('disco').textContent = dados.disco;
+
+        for (const [grafico, valor] of [
+            [graficoCPU, dados.cpu],
+            [graficoMemoria, dados.memoria]
+        ]) {
+            grafico.data.labels.push(horario);
+            grafico.data.datasets[0].data.push(valor);
+
+            if (grafico.data.labels.length > 20) {
+                grafico.data.labels.shift();
+                grafico.data.datasets[0].data.shift();
+            }
+
+            grafico.update();
+        }
+    } catch (erro) {
+        console.error('Erro ao atualizar gráficos:', erro);
+    }
+}
+
+atualizarGraficos();
+setInterval(atualizarGraficos, 5000);
+</script>
+<script>
+const indicador = document.createElement('p');
+indicador.id = 'status-monitoramento';
+indicador.style.fontWeight = 'bold';
+
+const cartao = document.getElementById('monitoramento');
+cartao.appendChild(indicador);
+
+let ultimaAtualizacao = null;
+
+async function verificarMonitoramento() {
+    try {
+        const resposta = await fetch('/api/monitoramento/', {
+            cache: 'no-store'
+        });
+
+        if (!resposta.ok || resposta.redirected) {
+            throw new Error('Falha na consulta');
+        }
+
+        const dados = await resposta.json();
+
+        if (![dados.cpu, dados.memoria, dados.disco]
+            .every(valor => typeof valor === 'number')) {
+            throw new Error('Dados inválidos');
+        }
+
+        ultimaAtualizacao = new Date();
+
+        indicador.textContent =
+            'Atualizado às ' +
+            ultimaAtualizacao.toLocaleTimeString('pt-BR');
+
+        indicador.style.color = '#15803d';
+
+    } catch (erro) {
+        indicador.textContent =
+            'Atenção: falha na atualização dos dados';
+
+        indicador.style.color = '#b91c1c';
+    }
+}
+
+verificarMonitoramento();
+setInterval(verificarMonitoramento, 5000);
+
+setInterval(() => {
+    if (ultimaAtualizacao &&
+        Date.now() - ultimaAtualizacao.getTime() > 15000) {
+        indicador.textContent =
+            'Atenção: dados desatualizados há mais de 15 segundos';
+
+        indicador.style.color = '#b91c1c';
+    }
+}, 1000);
+</script>
+<script>
+(function () {
+    const cartao = document.querySelector('#servicos');
+
+    const painel = document.createElement('section');
+    painel.className = 'card';
+    painel.style.marginTop = '25px';
+
+    painel.innerHTML = `
+        <h2>Estado dos serviços</h2>
+        <p>Verificação automática a cada 5 segundos.</p>
+        <div id="lista-servicos">Consultando serviços...</div>
+        <p id="horario-servicos"></p>
+    `;
+
+    const destino = document.querySelector('main');
+    destino.appendChild(painel);
+
+    async function atualizarServicos() {
+        try {
+            const resposta = await fetch('/api/servicos/', {
+                cache: 'no-store'
+            });
+
+            if (!resposta.ok || resposta.redirected) {
+                throw new Error('Falha na consulta');
+            }
+
+            const servicos = await resposta.json();
+            const lista = document.getElementById('lista-servicos');
+
+            lista.replaceChildren();
+
+            for (const [nome, estado] of Object.entries(servicos)) {
+                const linha = document.createElement('p');
+                const nomeElemento = document.createElement('strong');
+                const estadoElemento = document.createElement('span');
+
+                nomeElemento.textContent = nome + ': ';
+                estadoElemento.textContent = estado;
+
+                estadoElemento.style.color =
+                    estado === 'Ativo' ? '#15803d' : '#b91c1c';
+
+                estadoElemento.style.fontWeight = 'bold';
+
+                linha.append(nomeElemento, estadoElemento);
+                lista.appendChild(linha);
+            }
+
+            document.getElementById('horario-servicos').textContent =
+                'Última verificação: ' +
+                new Date().toLocaleTimeString('pt-BR');
+
+        } catch (erro) {
+            document.getElementById('horario-servicos').textContent =
+                'Não foi possível consultar os serviços.';
+
+            document.getElementById('horario-servicos').style.color =
+                '#b91c1c';
+        }
+    }
+
+    atualizarServicos();
+    setInterval(atualizarServicos, 5000);
+})();
+</script>
+</body>
+</html>

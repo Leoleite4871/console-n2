@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Logs dos Serviços — Console N2</title>
+<style>
+body {
+    font-family: Arial, sans-serif;
+    background: #f1f5f9;
+    color: #1e293b;
+    padding: 25px;
+    margin: 0;
+}
+main { max-width: 1100px; margin: auto; }
+h1 { color: #1d4ed8; }
+section {
+    background: white;
+    padding: 24px;
+    border-radius: 12px;
+    margin-top: 20px;
+}
+button {
+    background: #2563eb;
+    color: white;
+    border: none;
+    padding: 12px 20px;
+    margin: 5px;
+    border-radius: 8px;
+    cursor: pointer;
+}
+button:hover { background: #1d4ed8; }
+pre {
+    background: #0f172a;
+    color: #86efac;
+    padding: 20px;
+    border-radius: 8px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 500px;
+    overflow-y: auto;
+}
+a { color: #2563eb; }
+.erro { color: #dc2626; }
+</style>
+</head>
+<body>
+<main>
+<a href="/">Voltar ao painel</a>
+
+<h1>Logs dos Serviços</h1>
+<p>Consulta dos últimos 30 registros do servidor Debian.</p>
+
+<section>
+<h2>Selecionar serviço</h2>
+<form method="get">
+<button name="servico" value="apache">Apache</button>
+<button name="servico" value="ssh">SSH</button>
+<button name="servico" value="ftp">FTP</button>
+</form>
+</section>
+
+<section>
+<h2>Registros: {{ servico|upper }}</h2>
+
+{% if erro %}
+<p class="erro">{{ erro }}</p>
+{% else %}
+<pre>{{ registros }}</pre>
+{% endif %}
+
+<a href="?servico={{ servico }}">Atualizar registros</a>
+</section>
+</main>
+</body>
+</html>
