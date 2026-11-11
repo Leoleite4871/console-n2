@@ -136,7 +136,7 @@
     </div>
 <section class="card" style="margin-top: 25px;">
     <h2>Histórico de monitoramento</h2>
-    <p>Consumo de CPU e memória RAM em tempo real.</p>
+    <p>Monitoramento de CPU, memória RAM e disco em tempo real.</p>
 
     <div style="height: 250px;">
         <canvas id="graficoCPU"></canvas>
@@ -144,6 +144,10 @@
 
     <div style="height: 250px; margin-top: 25px;">
         <canvas id="graficoMemoria"></canvas>
+    </div>
+
+    <div style="height: 250px; margin-top: 25px;">
+        <canvas id="graficoDisco"></canvas>
     </div>
 </section>
 </main>
@@ -193,6 +197,7 @@
 
 const graficoCPU = criarGrafico('graficoCPU', 'CPU');
 const graficoMemoria = criarGrafico('graficoMemoria', 'Memória RAM');
+const graficoDisco = criarGrafico('graficoDisco', 'Disco');
 
 async function atualizarGraficos() {
     try {
@@ -208,7 +213,8 @@ async function atualizarGraficos() {
 
         for (const [grafico, valor] of [
             [graficoCPU, dados.cpu],
-            [graficoMemoria, dados.memoria]
+            [graficoMemoria, dados.memoria],
+            [graficoDisco, dados.disco]
         ]) {
             grafico.data.labels.push(horario);
             grafico.data.datasets[0].data.push(valor);
