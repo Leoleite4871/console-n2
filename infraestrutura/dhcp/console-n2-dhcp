@@ -1,0 +1,832 @@
+#!/usr/bin/python3 -I
+
+import csv
+import socket
+import uuid
+import re
+import os
+import fcntl
+import tempfile
+import json
+import sys
+import subprocess
+import time
+import ipaddress
+from pathlib import Path
+from datetime import datetime, timezone
+
+CONFIG = Path("/etc/kea/kea-dhcp4.conf")
+LEASES = Path("/var/lib/kea/kea-leases4.csv")
+SERVICO = "kea-dhcp4-server.service"
+
+
+def executar(comando):
+    return subprocess.run(
+        comando,
+        capture_output=True,
+        text=True,
+        timeout=15
+    )
+
+
+def carregar_config():
+    return consultar_kea("config-get")["Dhcp4"]
+
+
+def listar_reservas():
+    config = carregar_config()
+    reservas = []
+
+    for subnet in config["subnet4"]:
+        for reserva in subnet.get("reservations", []):
+            reservas.append({
+                "mac": reserva.get("hw-address", ""),
+                "ip": reserva.get("ip-address", ""),
+                "hostname": reserva.get("hostname", ""),
+                "subrede": subnet["subnet"]
+            })
+
+    return reservas
+
+
+def consultar_kea(comando, argumentos=None):
+    permitidos = {
+        "lease4-get-all",
+        "config-get",
+        "status-get",
+        "config-test"
+    }
+
+    if comando not in permitidos:
+        raise ValueError("Comando nao autorizado")
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as cliente:
+        cliente.settimeout(10)
+        cliente.connect("/run/kea/kea4-ctrl-socket")
+
+        solicitacao = {"command": comando}
+
+        if argumentos is not None:
+            solicitacao["arguments"] = argumentos
+
+        cliente.sendall(
+            json.dumps(solicitacao).encode()
+        )
+
+        resposta = b""
+        limite = time.monotonic() + 10
+
+        while time.monotonic() < limite:
+            cliente.settimeout(max(0.1, limite - time.monotonic()))
+            parte = cliente.recv(65536)
+
+            if not parte:
+                break
+
+            resposta += parte
+
+            if len(resposta) > 4194304:
+                raise RuntimeError("Resposta muito grande")
+
+            try:
+                dados = json.loads(resposta)
+            except json.JSONDecodeError:
+                continue
+
+            if dados.get("result") == 3 and comando == "lease4-get-all":
+                return {"leases": []}
+
+            if dados.get("result") != 0:
+                raise RuntimeError("Falha na consulta ao Kea")
+
+            return dados.get("arguments", {})
+
+    raise RuntimeError("Resposta incompleta do Kea")
+
+
+def listar_concessoes():
+    dados = consultar_kea("lease4-get-all")
+    agora = int(time.time())
+    resultado = []
+
+    for lease in dados["leases"]:
+        ip = lease["ip-address"]
+        validade = int(lease["valid-lft"])
+        expire = int(lease["cltt"]) + validade
+        estado = int(lease["state"])
+
+        if estado == 1:
+            situacao = "recusada"
+        elif estado == 2:
+            situacao = "recuperada"
+        elif estado != 0:
+            situacao = "desconhecida"
+        elif expire <= agora:
+            situacao = "expirada"
+        else:
+            situacao = "ativa"
+
+        resultado.append({
+            "ip": ip,
+            "mac": lease.get("hw-address", ""),
+            "cliente": lease.get("hostname", ""),
+            "client_id": lease.get("client-id", ""),
+            "validade": validade,
+            "expiracao": datetime.fromtimestamp(
+                expire, timezone.utc
+            ).isoformat(),
+            "restante": max(0, expire - agora),
+            "estado": situacao,
+            "fonte": "kea-control-socket"
+        })
+
+    return sorted(
+        resultado,
+        key=lambda item: ipaddress.IPv4Address(item["ip"])
+    )
+
+
+def consultar_estado():
+    processo = executar([
+        "/usr/bin/systemctl",
+        "is-active",
+        SERVICO
+    ])
+
+    return processo.stdout.strip()
+
+
+def consultar_config():
+    config = carregar_config()
+
+    return {
+        "interfaces": config["interfaces-config"]["interfaces"],
+        "validade": config["valid-lifetime"],
+        "renovacao": config["renew-timer"],
+        "reassociacao": config["rebind-timer"],
+        "subredes": config["subnet4"]
+    }
+
+
+def consultar_logs():
+    processo = executar([
+        "/usr/bin/journalctl",
+        "-u", SERVICO,
+        "-n", "100",
+        "--no-pager",
+        "--output=short-iso"
+    ])
+
+    if processo.returncode != 0:
+        raise RuntimeError("Falha ao consultar logs")
+
+    return processo.stdout.splitlines()
+
+
+
+BACKUP = Path("/var/backups/console-dhcp")
+REDE = ipaddress.IPv4Network("192.168.100.0/24")
+MAC_UBUNTU = "08:00:27:fe:16:a5"
+
+
+def validar_mac(mac):
+    if not isinstance(mac, str):
+        raise ValueError("MAC invalido")
+
+    mac = mac.lower()
+
+    if not re.fullmatch(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", mac):
+        raise ValueError("MAC invalido")
+
+    if mac == "00:00:00:00:00:00" or int(mac[:2], 16) & 1:
+        raise ValueError("MAC nao permitido")
+
+    return mac
+
+
+def validar_reserva(mac, ip, hostname):
+    mac = validar_mac(mac)
+
+    endereco = ipaddress.IPv4Address(ip)
+
+    if endereco not in REDE:
+        raise ValueError("IP fora da subrede")
+
+    if not 160 <= int(str(endereco).split(".")[-1]) <= 199:
+        raise ValueError("IP fora da faixa administrativa")
+
+    if not isinstance(hostname, str):
+        raise ValueError("Hostname invalido")
+
+    hostname = hostname.lower()
+
+    if not re.fullmatch(
+        r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?",
+        hostname
+    ):
+        raise ValueError("Hostname invalido")
+
+    if mac == MAC_UBUNTU:
+        raise ValueError("Reserva do Ubuntu protegida")
+
+    return mac, str(endereco), hostname
+
+
+def verificar_conflitos(reservas, mac, ip, hostname, editar=False):
+    for reserva in reservas:
+        atual = reserva.get("hw-address", "").lower()
+
+        if editar and atual == mac:
+            continue
+
+        if atual == mac:
+            raise ValueError("MAC duplicado")
+
+        if reserva.get("ip-address") == ip:
+            raise ValueError("IP duplicado")
+
+        if reserva.get("hostname", "").lower() == hostname:
+            raise ValueError("Hostname duplicado")
+
+    for concessao in listar_concessoes():
+        if concessao["ip"] == ip:
+            if concessao["estado"] in ("ativa", "recusada"):
+                if concessao["mac"].lower() != mac or concessao["estado"] == "recusada":
+                    raise ValueError("IP ocupado por concessao")
+
+    zona = Path("/etc/bind/db.empresa.test").read_text()
+
+    for linha in zona.splitlines():
+        partes = linha.split(";")[0].split()
+
+        if len(partes) >= 4 and partes[-2].upper() == "A":
+            if partes[-1] == ip:
+                raise ValueError("IP utilizado no DNS")
+
+
+def gravar_config(conteudo):
+    fd, nome = tempfile.mkstemp(
+        prefix=".console-dhcp-",
+        dir=CONFIG.parent
+    )
+
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(conteudo)
+            f.flush()
+            os.fsync(f.fileno())
+
+        os.chown(nome, 0, 0)
+        os.chmod(nome, 0o644)
+        os.replace(nome, CONFIG)
+
+    finally:
+        if os.path.exists(nome):
+            os.unlink(nome)
+
+
+def confirmar_reservas(esperadas):
+    for tentativa in range(10):
+        try:
+            atuais = carregar_config()["subnet4"][0].get(
+                "reservations", []
+            )
+
+            def normalizar(lista):
+                return sorted(
+                    (
+                        r.get("hw-address", "").lower(),
+                        r.get("ip-address", ""),
+                        r.get("hostname", "")
+                    )
+                    for r in lista
+                )
+
+            if normalizar(atuais) == normalizar(esperadas):
+                return
+
+        except Exception:
+            pass
+
+        time.sleep(1)
+
+    raise RuntimeError("Configuracao aplicada nao confirmada")
+
+
+def aplicar_config(dados):
+    consultar_kea("config-test", dados)
+
+    anterior = CONFIG.read_text()
+
+    backup = BACKUP / datetime.now().strftime(
+        "config-%Y%m%d-%H%M%S-%f.json"
+    )
+
+    backup.write_text(anterior)
+    backup.chmod(0o600)
+
+    try:
+        gravar_config(json.dumps(dados, indent=4) + chr(10))
+
+        teste = executar([
+            "/usr/sbin/runuser",
+            "-u", "_kea", "--",
+            "/usr/sbin/kea-dhcp4",
+            "-t", str(CONFIG)
+        ])
+
+        if teste.returncode != 0:
+            raise RuntimeError("Configuracao invalida")
+
+        reinicio = executar([
+            "/usr/bin/systemctl",
+            "restart", SERVICO
+        ])
+
+        if reinicio.returncode != 0:
+            raise RuntimeError("Falha ao reiniciar Kea")
+
+        confirmar_reservas(
+            dados["Dhcp4"]["subnet4"][0]["reservations"]
+        )
+
+    except Exception:
+        gravar_config(anterior)
+
+        recuperacao = executar([
+            "/usr/bin/systemctl",
+            "restart", SERVICO
+        ])
+
+        if recuperacao.returncode != 0:
+            raise RuntimeError("Falha critica na recuperacao")
+
+        confirmar_reservas(
+            json.loads(anterior)["Dhcp4"]["subnet4"][0]["reservations"]
+        )
+
+        raise RuntimeError("Alteracao recusada; backup recuperado")
+
+    return backup.name
+
+
+def operar_reserva(dados):
+    acao = dados["acao"]
+    mac = validar_mac(dados["mac"])
+
+    if mac == MAC_UBUNTU:
+        raise ValueError("Reserva do Ubuntu protegida")
+
+    with (BACKUP / "dhcp.lock").open("a") as trava:
+        fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        config = json.loads(CONFIG.read_text())
+
+        reservas = config["Dhcp4"]["subnet4"][0]["reservations"]
+
+        confirmar_reservas(reservas)
+
+        existentes = [
+            r for r in reservas
+            if r.get("hw-address", "").lower() == mac
+        ]
+
+        if acao == "cadastrar_reserva":
+            if existentes:
+                raise ValueError("MAC duplicado")
+
+        elif len(existentes) != 1:
+            raise ValueError("Reserva inexistente ou ambigua")
+
+        if acao in ("cadastrar_reserva", "editar_reserva"):
+            mac, ip, hostname = validar_reserva(
+                mac, dados["ip"], dados["hostname"]
+            )
+
+            verificar_conflitos(
+                reservas, mac, ip, hostname,
+                editar=(acao == "editar_reserva")
+            )
+
+            nova = {
+                "hw-address": mac,
+                "ip-address": ip,
+                "hostname": hostname
+            }
+
+            if acao == "cadastrar_reserva":
+                reservas.append(nova)
+            else:
+                existentes[0].update(nova)
+
+        elif acao == "excluir_reserva":
+            reservas.remove(existentes[0])
+
+        backup = aplicar_config(config)
+
+        return {
+            "acao": acao,
+            "mac": mac,
+            "backup": backup
+        }
+
+
+
+
+def listar_backups():
+    resultado = []
+
+    for arquivo in sorted(
+        BACKUP.glob("config-*.json"),
+        reverse=True
+    ):
+        if arquivo.is_symlink() or not arquivo.is_file():
+            continue
+
+        if not re.fullmatch(
+            r"config-\d{8}-\d{6}-\d{6}\.json",
+            arquivo.name
+        ):
+            continue
+
+        resultado.append({
+            "nome": arquivo.name,
+            "tamanho": arquivo.stat().st_size,
+            "data": datetime.fromtimestamp(
+                arquivo.stat().st_mtime,
+                timezone.utc
+            ).isoformat()
+        })
+
+    return resultado
+
+
+def validar_configuracao():
+    dados = json.loads(CONFIG.read_text())
+
+    consultar_kea("config-test", dados)
+
+    return {
+        "valida": True,
+        "mensagem": "Configuracao aprovada pelo Kea"
+    }
+
+
+
+def restaurar_backup(nome):
+    if not isinstance(nome, str):
+        raise ValueError("Backup invalido")
+
+    if not re.fullmatch(
+        r"config-\d{8}-\d{6}-\d{6}\.json",
+        nome
+    ):
+        raise ValueError("Nome de backup invalido")
+
+    caminho = BACKUP / nome
+
+    if caminho.is_symlink() or not caminho.is_file():
+        raise ValueError("Backup inexistente")
+
+    with (BACKUP / "dhcp.lock").open("a") as trava:
+        fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        atual = json.loads(CONFIG.read_text())
+        anterior = json.loads(caminho.read_text())
+
+        reservas = anterior["Dhcp4"]["subnet4"][0]["reservations"]
+        atuais = atual["Dhcp4"]["subnet4"][0]["reservations"]
+
+        confirmar_reservas(atuais)
+
+        protegida = [
+            r for r in atuais
+            if r.get("hw-address") == MAC_UBUNTU
+        ]
+
+        restaurada = [
+            r for r in reservas
+            if r.get("hw-address") == MAC_UBUNTU
+        ]
+
+        if len(protegida) != 1 or protegida != restaurada:
+            raise ValueError("Reserva protegida alterada")
+
+        verificadas = protegida.copy()
+
+        for reserva in reservas:
+            if reserva.get("hw-address") == MAC_UBUNTU:
+                continue
+
+            mac, ip, hostname = validar_reserva(
+                reserva["hw-address"],
+                reserva["ip-address"],
+                reserva["hostname"]
+            )
+
+            verificar_conflitos(
+                verificadas, mac, ip, hostname
+            )
+
+            verificadas.append(reserva)
+
+        atual["Dhcp4"]["subnet4"][0]["reservations"] = reservas
+
+        backup = aplicar_config(atual)
+
+        return {
+            "restaurado": nome,
+            "backup_anterior": backup
+        }
+
+
+
+AUDITORIA = Path("/var/log/console-n2/dhcp-audit.log")
+
+ACOES_AUDITAVEIS = {
+    "iniciar", "parar", "reiniciar",
+    "estado",
+    "configuracao",
+    "listar_reservas",
+    "listar_concessoes",
+    "listar_logs",
+    "listar_backups",
+    "validar_configuracao",
+    "cadastrar_reserva",
+    "editar_reserva",
+    "excluir_reserva",
+    "restaurar_backup"
+}
+
+
+def registrar_auditoria(acao, recurso, resultado, correlacao):
+    registro = {
+        "id": str(uuid.uuid4()),
+        "correlacao": correlacao,
+        "data": datetime.now(timezone.utc).isoformat(),
+        "usuario": os.environ.get("SUDO_USER", "root"),
+        "acao": acao,
+        "recurso": recurso,
+        "resultado": resultado
+    }
+
+    with AUDITORIA.open("a") as log:
+        fcntl.flock(log, fcntl.LOCK_EX)
+        log.write(json.dumps(registro) + "\n")
+        log.flush()
+        os.fsync(log.fileno())
+
+
+def identificar_recurso(dados):
+    mac = dados.get("mac")
+
+    if isinstance(mac, str):
+        if re.fullmatch(
+            r"[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}", mac
+        ):
+            return mac.lower()
+
+    backup = dados.get("backup")
+
+    if isinstance(backup, str):
+        if re.fullmatch(
+            r"config-\d{8}-\d{6}-\d{6}\.json", backup
+        ):
+            return backup
+
+    return "kea-dhcp4"
+
+
+
+def controlar_servico(acao):
+    comandos = {
+        "iniciar": "start",
+        "parar": "stop",
+        "reiniciar": "restart"
+    }
+
+    if acao not in comandos:
+        raise ValueError("Acao nao permitida")
+
+    with (BACKUP / "dhcp.lock").open("a") as trava:
+        fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        if acao in ("iniciar", "reiniciar"):
+            validacao = executar([
+                "/usr/sbin/runuser",
+                "-u", "_kea", "--",
+                "/usr/sbin/kea-dhcp4",
+                "-t", str(CONFIG)
+            ])
+
+            if validacao.returncode != 0:
+                raise RuntimeError("Configuracao invalida")
+
+        processo = executar([
+            "/usr/bin/systemctl",
+            comandos[acao],
+            SERVICO
+        ])
+
+        if processo.returncode != 0:
+            raise RuntimeError("Falha no controle do servico")
+
+        estado = consultar_estado()
+
+        esperado = "inactive" if acao == "parar" else "active"
+
+        if estado != esperado:
+            raise RuntimeError("Estado nao confirmado")
+
+        return {
+            "acao": acao,
+            "estado": estado
+        }
+
+
+def processar_original():
+    try:
+        entrada = sys.stdin.buffer.read(4097)
+
+        if len(entrada) > 4096:
+            raise ValueError("Solicitacao muito grande")
+
+        dados = json.loads(entrada)
+
+        if not isinstance(dados, dict):
+            raise ValueError("Solicitacao invalida")
+
+        acao = dados.get("acao")
+
+        if acao in ("iniciar", "parar", "reiniciar"):
+            if set(dados) != {"acao"}:
+                raise ValueError("Campos invalidos")
+
+            resultado = controlar_servico(acao)
+
+            print(json.dumps({
+                "sucesso": True,
+                "resultado": resultado
+            }))
+
+            return
+
+
+        if acao == "restaurar_backup":
+            if set(dados) != {"acao", "backup"}:
+                raise ValueError("Campos invalidos")
+
+            resultado = restaurar_backup(dados["backup"])
+
+            print(json.dumps({
+                "sucesso": True,
+                "resultado": resultado
+            }))
+
+            return
+
+        if acao in ("cadastrar_reserva", "editar_reserva", "excluir_reserva"):
+            campos = {"acao", "mac"}
+
+            if acao != "excluir_reserva":
+                campos.update({"ip", "hostname"})
+
+            if set(dados) != campos:
+                raise ValueError("Campos invalidos")
+
+            resultado = operar_reserva(dados)
+
+            print(json.dumps({
+                "sucesso": True,
+                "resultado": resultado
+            }))
+
+            return
+
+        if set(dados) != {"acao"}:
+            raise ValueError("Campos invalidos")
+
+        operacoes = {
+            "estado": consultar_estado,
+            "configuracao": consultar_config,
+            "listar_reservas": listar_reservas,
+            "listar_concessoes": listar_concessoes,
+            "listar_logs": consultar_logs,
+            "listar_backups": listar_backups,
+            "validar_configuracao": validar_configuracao
+        }
+
+        acao = dados["acao"]
+
+        if not isinstance(acao, str) or acao not in operacoes:
+            raise ValueError("Operacao nao autorizada")
+
+        resultado = operacoes[acao]()
+
+        print(json.dumps({
+            "sucesso": True,
+            "resultado": resultado
+        }, ensure_ascii=False))
+
+    except Exception:
+        print(json.dumps({
+            "sucesso": False,
+            "erro": "Solicitacao recusada ou falha na consulta"
+        }))
+        sys.exit(1)
+
+
+
+
+def main():
+    import io
+    import contextlib
+
+    correlacao = str(uuid.uuid4())
+    acao = "solicitacao_invalida"
+    recurso = "kea-dhcp4"
+
+    try:
+        bruto = sys.stdin.buffer.read(4097)
+
+        if len(bruto) > 4096:
+            raise ValueError("Solicitacao muito grande")
+
+        dados = json.loads(bruto)
+
+        if not isinstance(dados, dict):
+            raise ValueError("Solicitacao invalida")
+
+        solicitada = dados.get("acao")
+
+        if isinstance(solicitada, str):
+            if solicitada in ACOES_AUDITAVEIS:
+                acao = solicitada
+
+        recurso = identificar_recurso(dados)
+
+        if "correlacao" in dados:
+            correlacao = str(uuid.UUID(dados.pop("correlacao")))
+
+        registrar_auditoria(
+            acao, recurso, "iniciada", correlacao
+        )
+
+    except Exception:
+        registrar_auditoria(
+            acao, recurso, "recusada", correlacao
+        )
+
+        print(json.dumps({
+            "sucesso": False,
+            "erro": "Solicitacao invalida"
+        }))
+
+        return 1
+
+    entrada_original = sys.stdin
+    saida = io.StringIO()
+    status = 0
+
+    try:
+        sys.stdin = io.TextIOWrapper(
+            io.BytesIO(json.dumps(dados).encode())
+        )
+
+        with contextlib.redirect_stdout(saida):
+            try:
+                processar_original()
+            except SystemExit as erro:
+                status = erro.code or 0
+
+        resposta = json.loads(saida.getvalue())
+
+    except Exception:
+        status = 1
+
+        resposta = {
+            "sucesso": False,
+            "erro": "Falha no executor"
+        }
+
+    finally:
+        sys.stdin = entrada_original
+
+    resultado = (
+        "sucesso" if resposta.get("sucesso")
+        else "falha_ou_recusa"
+    )
+
+    registrar_auditoria(
+        acao, recurso, resultado, correlacao
+    )
+
+    resposta["correlacao"] = correlacao
+
+    print(json.dumps(resposta))
+
+    return status if resposta.get("sucesso") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

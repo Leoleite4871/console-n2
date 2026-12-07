@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DHCP | Console N2</title>
+
+    <style>
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            background: #0f172a;
+            color: #e2e8f0;
+            font-family: Arial, sans-serif;
+        }
+
+        main {
+            max-width: 1400px;
+            margin: auto;
+            padding: 25px;
+        }
+
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        h1, h2, h3 { margin-top: 0; }
+
+        a { color: #60a5fa; }
+
+        .subtitulo { color: #94a3b8; }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+            gap: 18px;
+            margin-bottom: 22px;
+        }
+
+        .card {
+            background: #1e293b;
+            border: 1px solid #334155;
+            border-radius: 12px;
+            padding: 20px;
+            margin-bottom: 18px;
+        }
+
+        .numero {
+            font-size: 28px;
+            font-weight: bold;
+            margin-top: 12px;
+        }
+
+        .ativo { color: #4ade80; }
+        .inativo { color: #f87171; }
+
+        .tabela {
+            overflow-x: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        th, td {
+            text-align: left;
+            padding: 13px;
+            border-bottom: 1px solid #334155;
+        }
+
+        th { color: #94a3b8; }
+
+        label {
+            display: block;
+            margin-top: 12px;
+            margin-bottom: 6px;
+        }
+
+        input:not([type="checkbox"]), select {
+            width: 100%;
+            padding: 11px;
+            background: #0f172a;
+            color: #e2e8f0;
+            border: 1px solid #475569;
+            border-radius: 6px;
+        }
+
+        button {
+            width: 100%;
+            margin-top: 15px;
+            padding: 12px;
+            border: 0;
+            border-radius: 6px;
+            background: #2563eb;
+            color: white;
+            font-weight: bold;
+            cursor: pointer;
+        }
+
+        button:hover { filter: brightness(1.15); }
+
+        .perigo { background: #b91c1c; }
+        .restaurar { background: #7c3aed; }
+
+        .mensagem {
+            padding: 14px;
+            border-radius: 6px;
+            margin-bottom: 12px;
+            background: #334155;
+        }
+
+        .success { background: #14532d; }
+        .error { background: #7f1d1d; }
+
+        .aviso {
+            background: #422006;
+            color: #fde68a;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+        }
+
+        .confirmacao {
+            font-size: 13px;
+            color: #cbd5e1;
+        }
+
+        :focus-visible {
+            outline: 3px solid #60a5fa;
+            outline-offset: 3px;
+        }
+    </style>
+</head>
+
+<body>
+<main>
+
+    <header>
+        <div>
+            <h1>Gerenciamento DHCP</h1>
+            <p class="subtitulo">
+                Kea DHCPv4 | Debian servidor | 192.168.100.10
+            </p>
+        </div>
+
+
+<div style="display:flex;gap:18px;flex-wrap:wrap">
+    <a href="/">Voltar ao painel</a>
+    <a href="/dhcp/auditoria/">Auditoria</a>
+    <a href="/dhcp/logs/">Logs do DHCP</a>
+</div>
+
+    </header>
+
+    {% for mensagem in messages %}
+        <div class="mensagem {{ mensagem.tags }}" role="status">
+            {{ mensagem }}
+        </div>
+    {% endfor %}
+
+    {% if erros %}
+        <div class="aviso" role="alert">
+            Consultas indisponiveis: {{ erros|join:", " }}.
+            Dados indisponiveis nao representam ausencia de registros.
+        </div>
+    {% endif %}
+
+    <section class="grid">
+
+        <div class="card">
+            Estado do servico
+
+            {% if estado == "active" %}
+                <div class="numero ativo">Ativo</div>
+            {% elif estado %}
+                <div class="numero inativo">{{ estado }}</div>
+            {% else %}
+                <div class="numero">Indisponivel</div>
+            {% endif %}
+        </div>
+
+        <div class="card">
+            Concessoes ativas
+
+            <div class="numero">
+                {% if concessoes is None %}
+                    --
+                {% else %}
+                    {{ total_ativas }}
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="card">
+            Reservas cadastradas
+
+            <div class="numero">
+                {% if reservas is None %}
+                    --
+                {% else %}
+                    {{ reservas|length }}
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="card">
+            Duracao da concessao
+
+            <div class="numero">
+                {{ configuracao.validade|default:"--" }} s
+            </div>
+        </div>
+
+    </section>
+
+
+
+<section class="card">
+    <h2>Controle do servico DHCP</h2>
+
+    <p>Servidor: Debian | 192.168.100.10</p>
+    <p>Servico: Kea DHCPv4</p>
+
+    <div class="aviso">
+        Parar ou reiniciar o DHCP pode interromper
+        temporariamente novas concessoes e renovacoes.
+    </div>
+
+    <form method="post"
+          action="{% url 'controlar_dhcp' %}"
+          onsubmit="return confirm('Confirma a operacao no DHCP do Debian?')">
+
+        {% csrf_token %}
+
+        <label class="confirmacao">
+            <input type="checkbox"
+                   name="confirmacao"
+                   value="sim"
+                   required>
+            Confirmo a operacao administrativa.
+        </label>
+
+        <div class="grid">
+            <button type="submit"
+                    name="acao"
+                    value="iniciar"
+                    style="background:#15803d">
+                Iniciar DHCP
+            </button>
+
+            <button type="submit"
+                    name="acao"
+                    value="parar"
+                    class="perigo">
+                Parar DHCP
+            </button>
+
+            <button type="submit"
+                    name="acao"
+                    value="reiniciar"
+                    style="background:#b45309">
+                Reiniciar DHCP
+            </button>
+        </div>
+    </form>
+</section>
+<section class="card">
+    <h2>Monitoramento em tempo real</h2>
+
+    <p>Estado: <strong id="mon-estado">Consultando...</strong></p>
+
+    <p>Concessoes ativas: <strong id="mon-concessoes">--</strong></p>
+
+    <p>Reservas: <strong id="mon-reservas">--</strong></p>
+
+    <p>Fonte: Kea DHCPv4</p>
+
+    <p>Ultima atualizacao: <span id="mon-data">--</span></p>
+
+    <p id="mon-status" role="status">Aguardando dados...</p>
+
+    <small>Atualizacao automatica a cada 5 segundos.</small>
+</section>
+<section class="card">
+        <h2>Configuracao aplicada</h2>
+
+        {% if configuracao %}
+            <p>Interfaces: {{ configuracao.interfaces|join:", " }}</p>
+            <p>Renovacao: {{ configuracao.renovacao }} segundos</p>
+            <p>Reassociacao: {{ configuracao.reassociacao }} segundos</p>
+
+            {% for subrede in configuracao.subredes %}
+                <p>Sub-rede: {{ subrede.subnet }}</p>
+
+                {% for pool in subrede.pools %}
+                    <p>Faixa dinamica: {{ pool.pool }}</p>
+                {% endfor %}
+
+                {% for opcao in subrede.option_data %}
+                    <p>{{ opcao.name }}: {{ opcao.data }}</p>
+                {% endfor %}
+            {% endfor %}
+        {% else %}
+            <p>Configuracao indisponivel.</p>
+        {% endif %}
+
+        {% if validacao.valida %}
+            <p class="ativo">Configuracao aprovada pelo Kea.</p>
+        {% else %}
+            <p>Validacao nao confirmada.</p>
+        {% endif %}
+    </section>
+
+    <section class="card">
+        <h2>Concessoes reais</h2>
+
+        <div class="tabela">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Cliente</th>
+                        <th>IP</th>
+                        <th>MAC</th>
+                        <th>Estado</th>
+                        <th>Validade restante</th>
+                        <th>Expiracao (UTC)</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    {% for item in concessoes %}
+                        <tr>
+                            <td>{{ item.cliente }}</td>
+                            <td>{{ item.ip }}</td>
+                            <td>{{ item.mac }}</td>
+                            <td>{{ item.estado }}</td>
+                            <td>{{ item.restante }} s</td>
+                            <td>{{ item.expiracao }}</td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="6">
+                                {% if concessoes is None %}
+                                    Consulta indisponivel.
+                                {% else %}
+                                    Nenhuma concessao encontrada.
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="card">
+        <h2>Reservas cadastradas</h2>
+
+        <div class="tabela">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Cliente</th>
+                        <th>MAC</th>
+                        <th>IP</th>
+                        <th>Sub-rede</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    {% for item in reservas %}
+                        <tr>
+                            <td>{{ item.hostname }}</td>
+                            <td>{{ item.mac }}</td>
+                            <td>{{ item.ip }}</td>
+                            <td>{{ item.subrede }}</td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="4">
+                                {% if reservas is None %}
+                                    Consulta indisponivel.
+                                {% else %}
+                                    Nenhuma reserva encontrada.
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <div class="aviso">
+        Novas reservas: 192.168.100.160 a 192.168.100.199.
+        A reserva original do Ubuntu esta protegida.
+        Excluir uma reserva nao revoga imediatamente uma concessao ativa.
+        Alteracoes podem reiniciar brevemente o DHCP.
+    </div>
+
+    <section class="grid">
+
+        <form class="card" method="post"
+              action="{% url 'cadastrar_dhcp' %}">
+
+            {% csrf_token %}
+
+            <h3>Cadastrar reserva</h3>
+
+            <label for="cad-mac">Endereco MAC</label>
+            <input id="cad-mac" name="mac" maxlength="17"
+                   placeholder="02:00:00:00:00:81" required>
+
+            <label for="cad-ip">Endereco IP</label>
+            <input id="cad-ip" name="ip"
+                   placeholder="192.168.100.180" required>
+
+            <label for="cad-host">Nome do cliente</label>
+            <input id="cad-host" name="hostname"
+                   maxlength="63" required>
+
+            <label class="confirmacao">
+                <input type="checkbox" name="confirmacao"
+                       value="sim" required>
+                Confirmo o cadastro no DHCP do Debian.
+            </label>
+
+            <button type="submit">Cadastrar</button>
+        </form>
+
+        <form class="card" method="post"
+              action="{% url 'editar_dhcp' %}">
+
+            {% csrf_token %}
+
+            <h3>Editar reserva</h3>
+
+            <label for="edit-mac">MAC existente</label>
+            <input id="edit-mac" name="mac"
+                   maxlength="17" required>
+
+            <label for="edit-ip">Novo IP</label>
+            <input id="edit-ip" name="ip" required>
+
+            <label for="edit-host">Novo nome</label>
+            <input id="edit-host" name="hostname"
+                   maxlength="63" required>
+
+            <label class="confirmacao">
+                <input type="checkbox" name="confirmacao"
+                       value="sim" required>
+                Confirmo a alteracao no DHCP do Debian.
+            </label>
+
+            <button type="submit">Editar</button>
+        </form>
+
+        <form class="card" method="post"
+              action="{% url 'excluir_dhcp' %}">
+
+            {% csrf_token %}
+
+            <h3>Excluir reserva</h3>
+
+            <label for="del-mac">Endereco MAC</label>
+            <input id="del-mac" name="mac"
+                   maxlength="17" required>
+
+            <label class="confirmacao">
+                <input type="checkbox" name="confirmacao"
+                       value="sim" required>
+                Confirmo a exclusao da reserva no Debian.
+            </label>
+
+            <button class="perigo" type="submit">Excluir</button>
+        </form>
+
+        <form class="card" method="post"
+              action="{% url 'restaurar_dhcp' %}">
+
+            {% csrf_token %}
+
+            <h3>Restaurar reservas</h3>
+
+            <label for="backup">Backup disponivel</label>
+
+            <select id="backup" name="backup" required>
+                <option value="">Selecione</option>
+
+                {% for item in backups %}
+                    <option value="{{ item.nome }}">
+                        {{ item.nome }}
+                    </option>
+                {% endfor %}
+            </select>
+
+            <label class="confirmacao">
+                <input type="checkbox" name="confirmacao"
+                       value="sim" required>
+                Confirmo a substituicao das reservas atuais.
+            </label>
+
+            <button class="restaurar" type="submit"
+                    {% if not backups %}disabled{% endif %}>
+                Restaurar
+            </button>
+        </form>
+
+    </section>
+
+</main>
+
+<script>
+let ultimaAtualizacao = 0;
+let consultando = false;
+
+function atualizarCampo(id, valor) {
+    document.getElementById(id).textContent = valor;
+}
+
+async function atualizarDHCP() {
+    if (consultando) return;
+
+    consultando = true;
+
+    try {
+        const resposta = await fetch(
+            "/dhcp/monitoramento/",
+            {
+                cache: "no-store",
+                signal: AbortSignal.timeout(4500)
+            }
+        );
+
+        if (!resposta.ok) {
+            throw new Error("Consulta indisponivel");
+        }
+
+        const dados = await resposta.json();
+
+        atualizarCampo(
+            "mon-estado",
+            dados.estado === "active" ? "Ativo" : dados.estado
+        );
+
+        atualizarCampo(
+            "mon-concessoes",
+            dados.concessoes_ativas ?? "--"
+        );
+
+        atualizarCampo(
+            "mon-reservas",
+            dados.total_reservas ?? "--"
+        );
+
+        atualizarCampo(
+            "mon-data",
+            new Date(dados.data).toLocaleString("pt-BR")
+        );
+
+        atualizarCampo("mon-status", "Dados atualizados");
+
+        ultimaAtualizacao = Date.now();
+
+    } catch (erro) {
+        atualizarCampo(
+            "mon-status",
+            "Falha na atualizacao"
+        );
+
+    } finally {
+        consultando = false;
+    }
+}
+
+setInterval(() => {
+    if (
+        ultimaAtualizacao &&
+        Date.now() - ultimaAtualizacao > 15000
+    ) {
+        atualizarCampo(
+            "mon-status",
+            "ATENCAO: dados desatualizados"
+        );
+    }
+}, 1000);
+
+atualizarDHCP();
+
+setInterval(atualizarDHCP, 5000);
+</script>
+</body>
+</html>

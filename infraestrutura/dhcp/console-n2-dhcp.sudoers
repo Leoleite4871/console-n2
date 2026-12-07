@@ -1,0 +1,1 @@
+leonardo01 ALL=(root) NOPASSWD: /usr/local/sbin/console-n2-dhcp ""

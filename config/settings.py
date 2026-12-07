@@ -133,3 +133,8 @@ STATIC_URL = 'static/'
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# Dominio interno autorizado do laboratorio
+ALLOWED_HOSTS = list(ALLOWED_HOSTS)
+if "console.empresa.test" not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append("console.empresa.test")

@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Logs DHCP | DHCP</title>
+<style>
+* { box-sizing: border-box; }
+body {
+    background: #0f172a;
+    color: #e2e8f0;
+    font-family: Arial, sans-serif;
+    margin: 0;
+}
+main { max-width: 1450px; margin: auto; padding: 25px; }
+a { color: #60a5fa; }
+.card {
+    background: #1e293b;
+    padding: 20px;
+    border: 1px solid #334155;
+    border-radius: 12px;
+    margin-top: 20px;
+    overflow-x: auto;
+}
+table { width: 100%; border-collapse: collapse; }
+td, th {
+    padding: 12px;
+    border-bottom: 1px solid #334155;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+th { color: #94a3b8; }
+input, select {
+    padding: 10px;
+    background: #0f172a;
+    color: white;
+    border: 1px solid #475569;
+    border-radius: 6px;
+}
+button {
+    background: #2563eb;
+    color: white;
+    padding: 11px 20px;
+    border: 0;
+    border-radius: 6px;
+    cursor: pointer;
+}
+form { display: flex; flex-wrap: wrap; gap: 10px; }
+.sucesso { color: #4ade80; }
+.recusada, .nao_confirmada { color: #f87171; }
+.log {
+    font-family: monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    border-bottom: 1px solid #334155;
+    padding: 12px;
+}
+nav { margin-top: 20px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Logs DHCP</h1>
+<p>Debian servidor | Kea DHCPv4</p>
+<a href="/dhcp/">Voltar ao DHCP</a>
+
+<div class="card">
+<form method="get">
+<input name="busca" aria-label="Buscar nos logs"
+       placeholder="Buscar nos logs" value="{{ busca }}">
+<button type="submit">Buscar</button>
+<a href="/dhcp/logs/">Limpar</a>
+</form>
+</div>
+
+<div class="card">
+<p>Registros encontrados: {{ pagina.paginator.count }}</p>
+
+{% if erro %}
+<p class="recusada">{{ erro }}</p>
+{% endif %}
+
+{% for linha in pagina %}
+<div class="log">{{ linha }}</div>
+{% empty %}
+<p>Nenhum log disponivel para esta consulta.</p>
+{% endfor %}
+</div>
+
+<nav>
+{% if pagina.has_previous %}
+<a href="?page={{ pagina.previous_page_number }}&busca={{ busca|urlencode }}">Anterior</a>
+{% endif %}
+Pagina {{ pagina.number }} de {{ pagina.paginator.num_pages }}
+{% if pagina.has_next %}
+<a href="?page={{ pagina.next_page_number }}&busca={{ busca|urlencode }}">Proxima</a>
+{% endif %}
+</nav>
+
+</main>
+</body>
+</html>

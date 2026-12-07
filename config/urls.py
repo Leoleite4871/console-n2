@@ -133,3 +133,50 @@ from painel.views import logs_dns
 urlpatterns += [
     path("dns/logs/", logs_dns, name="logs_dns"),
 ]
+
+
+from painel.views_dhcp import (
+    pagina_dhcp,
+    cadastrar_dhcp,
+    editar_dhcp,
+    excluir_dhcp,
+    restaurar_dhcp
+)
+
+urlpatterns += [
+    path("dhcp/", pagina_dhcp, name="pagina_dhcp"),
+    path("dhcp/cadastrar/", cadastrar_dhcp, name="cadastrar_dhcp"),
+    path("dhcp/editar/", editar_dhcp, name="editar_dhcp"),
+    path("dhcp/excluir/", excluir_dhcp, name="excluir_dhcp"),
+    path("dhcp/restaurar/", restaurar_dhcp, name="restaurar_dhcp"),
+]
+
+
+from painel.views_dhcp import auditoria_dhcp, logs_dhcp
+
+urlpatterns += [
+    path("dhcp/auditoria/", auditoria_dhcp, name="auditoria_dhcp"),
+    path("dhcp/logs/", logs_dhcp, name="logs_dhcp"),
+]
+
+
+from painel.views_dhcp import monitoramento_dhcp_json
+
+urlpatterns += [
+    path(
+        "dhcp/monitoramento/",
+        monitoramento_dhcp_json,
+        name="monitoramento_dhcp"
+    ),
+]
+
+
+from painel.views_dhcp import controlar_dhcp
+
+urlpatterns += [
+    path(
+        "dhcp/controle/",
+        controlar_dhcp,
+        name="controlar_dhcp"
+    ),
+]

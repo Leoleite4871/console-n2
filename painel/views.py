@@ -42,6 +42,8 @@ from django.http import JsonResponse
 def status_servicos(request):
     servicos = {
         'Apache HTTP': 'apache2',
+        'DNS': 'named',
+        'DHCP': 'kea-dhcp4-server',
         'FTP': 'vsftpd',
         'SMTP': 'postfix',
         'IMAP': 'dovecot',
