@@ -1,0 +1,170 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport"
+      content="width=device-width, initial-scale=1">
+<title>Logs DNS</title>
+
+<style>
+body {
+    font-family: Arial, sans-serif;
+    background: #eef2f7;
+    color: #1e293b;
+    padding: 24px;
+}
+.card {
+    background: white;
+    padding: 22px;
+    border-radius: 12px;
+    margin-bottom: 20px;
+}
+form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+}
+input, select, button {
+    padding: 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+}
+button, .botao {
+    background: #1e293b;
+    color: white;
+    padding: 10px 16px;
+    border-radius: 6px;
+    text-decoration: none;
+    cursor: pointer;
+}
+.registro {
+    border-bottom: 1px solid #e2e8f0;
+    padding: 12px;
+    overflow-wrap: anywhere;
+    font-family: monospace;
+    font-size: 13px;
+}
+.erro {
+    color: #b91c1c;
+    background: #fef2f2;
+}
+.aviso {
+    color: #92400e;
+    background: #fffbeb;
+}
+.informacao {
+    color: #1e293b;
+}
+.paginacao {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-top: 20px;
+}
+</style>
+</head>
+
+<body>
+
+<a class="botao" href="{% url 'pagina_dns' %}">
+    Voltar ao DNS
+</a>
+
+<h1>Logs do servidor DNS</h1>
+
+<div class="card">
+    <h2>Registros do BIND9</h2>
+
+    <p>Fonte: journalctl -u named.service</p>
+    <p>Limite: 100 registros mais recentes.</p>
+
+    <form method="get">
+
+        <label for="busca">Pesquisar:</label>
+
+        <input type="text" id="busca"
+               name="busca" value="{{ busca }}"
+               maxlength="200"
+               placeholder="Ex.: empresa.test">
+
+        <label for="categoria">Categoria:</label>
+
+        <select name="categoria" id="categoria">
+            <option value="">Todas</option>
+
+            <option value="informacao"
+                {% if categoria == "informacao" %}
+                selected{% endif %}>
+                Informacao
+            </option>
+
+            <option value="aviso"
+                {% if categoria == "aviso" %}
+                selected{% endif %}>
+                Aviso
+            </option>
+
+            <option value="erro"
+                {% if categoria == "erro" %}
+                selected{% endif %}>
+                Erro
+            </option>
+        </select>
+
+        <button type="submit">Filtrar</button>
+
+        <a href="{% url 'logs_dns' %}">
+            Limpar filtros
+        </a>
+
+    </form>
+</div>
+
+<div class="card">
+
+    {% if erro %}
+        <p class="erro">{{ erro }}</p>
+    {% else %}
+
+        <p>Total encontrado: {{ pagina.paginator.count }}</p>
+
+        {% for registro in pagina %}
+
+            <div class="registro {{ registro.tipo }}">
+                <strong>{{ registro.tipo|upper }}</strong>
+                <p>{{ registro.mensagem }}</p>
+            </div>
+
+        {% empty %}
+            <p>Nenhum registro encontrado.</p>
+        {% endfor %}
+
+        <div class="paginacao">
+
+            {% if pagina.has_previous %}
+                <a href="{% querystring page=pagina.previous_page_number %}">
+                    Anterior
+                </a>
+            {% endif %}
+
+            <span>
+                Pagina {{ pagina.number }}
+                de {{ pagina.paginator.num_pages }}
+            </span>
+
+            {% if pagina.has_next %}
+                <a href="{% querystring page=pagina.next_page_number %}">
+                    Proxima
+                </a>
+            {% endif %}
+
+        </div>
+
+    {% endif %}
+
+</div>
+
+</body>
+</html>

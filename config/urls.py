@@ -60,3 +60,76 @@ from painel.views import pagina_logs
 urlpatterns += [
     path("logs/", pagina_logs, name="pagina_logs"),
 ]
+from painel.views import pagina_dns
+
+urlpatterns += [
+    path("dns/", pagina_dns, name="pagina_dns"),
+]
+
+
+from painel.views import cadastrar_dns
+
+urlpatterns += [
+    path("dns/cadastrar/", cadastrar_dns, name="cadastrar_dns"),
+]
+
+
+from painel.views import editar_dns
+
+urlpatterns += [
+    path("dns/editar/", editar_dns, name="editar_dns"),
+]
+
+
+from painel.views import excluir_dns
+
+urlpatterns += [
+    path("dns/excluir/", excluir_dns, name="excluir_dns"),
+]
+
+
+from painel.views import restaurar_dns
+
+urlpatterns += [
+    path("dns/restaurar/", restaurar_dns, name="restaurar_dns"),
+]
+
+
+from painel.views import auditoria_dns
+
+urlpatterns += [
+    path(
+        "dns/auditoria/",
+        auditoria_dns,
+        name="auditoria_dns"
+    ),
+]
+
+
+from painel.views import api_monitoramento_dns
+
+urlpatterns += [
+    path(
+        "dns/monitoramento/",
+        api_monitoramento_dns,
+        name="api_monitoramento_dns"
+    ),
+]
+
+
+from painel.views import controlar_dns
+
+urlpatterns += [
+    path(
+        "dns/controle/",
+        controlar_dns,
+        name="controlar_dns"
+    ),
+]
+
+
+from painel.views import logs_dns
+
+urlpatterns += [
+    path("dns/logs/", logs_dns, name="logs_dns"),
+]

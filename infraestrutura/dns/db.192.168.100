@@ -1,0 +1,12 @@
+$TTL 86400
+@ IN SOA ns.empresa.test. admin.empresa.test. (
+    2026120309
+    3600
+    1800
+    604800
+    86400
+)
+
+@   IN NS  ns.empresa.test.
+10  IN PTR ns.empresa.test.
+75 IN PTR hostptr.empresa.test.

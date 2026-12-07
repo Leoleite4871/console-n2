@@ -1,0 +1,23 @@
+$TTL 86400
+@ IN SOA ns.empresa.test. admin.empresa.test. (
+    2026120343
+    3600
+    1800
+    604800
+    86400
+)
+
+@       IN NS  ns.empresa.test.
+@       IN MX  10 mail.empresa.test.
+
+ns      IN A   192.168.100.10
+site    IN A   192.168.100.10
+mail    IN A   192.168.100.10
+console IN A   192.168.100.10
+teste IN A 192.168.100.40
+testejson IN A 192.168.100.70
+testesudo IN A 192.168.100.80
+testeweb IN A 192.168.100.96
+auditoriaweb IN A 192.168.100.97
+exemplo IN A 192.168.100.50
+hostptr IN A 192.168.100.75

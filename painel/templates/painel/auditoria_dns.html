@@ -1,0 +1,226 @@
+{% load tz %}
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Auditoria DNS</title>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #f1f5f9;
+            margin: 30px;
+            color: #1e293b;
+        }
+
+        .card {
+            background: white;
+            padding: 25px;
+            border-radius: 10px;
+            overflow-x: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 20px;
+        }
+
+        th, td {
+            padding: 12px;
+            border-bottom: 1px solid #ddd;
+            text-align: left;
+        }
+
+        th {
+            background: #1e293b;
+            color: white;
+        }
+
+        .sucesso {
+            color: #15803d;
+            font-weight: bold;
+        }
+
+        .iniciada {
+            color: #2563eb;
+        }
+
+        .nao_confirmada {
+            color: #b45309;
+            font-weight: bold;
+        }
+
+        a {
+            color: #2563eb;
+            text-decoration: none;
+        }
+
+        .paginacao {
+            margin-top: 25px;
+        }
+
+        .correlacao {
+            font-size: 12px;
+            overflow-wrap: anywhere;
+        }
+    </style>
+</head>
+
+<body>
+
+    <a href="{% url 'pagina_dns' %}">
+        Voltar ao DNS
+    </a>
+
+    <h1>Auditoria DNS</h1>
+
+    <div class="card">
+
+        <h2>Historico de operacoes</h2>
+	<form method="get"
+      style="display: flex;
+             flex-wrap: wrap;
+             gap: 12px;
+             margin-bottom: 20px;">
+
+    <div>
+        <label for="usuario">Usuario:</label>
+        <input type="text" id="usuario"
+               name="usuario" value="{{ usuario }}">
+    </div>
+
+    <div>
+        <label for="acao">Acao:</label>
+        <select name="acao" id="acao">
+            <option value="">Todas</option>
+<option value="iniciar" {% if acao == "iniciar" %}selected{% endif %}>Iniciar</option>
+<option value="parar" {% if acao == "parar" %}selected{% endif %}>Parar</option>
+<option value="reiniciar" {% if acao == "reiniciar" %}selected{% endif %}>Reiniciar</option>
+
+            <option value="cadastro"
+                {% if acao == "cadastro" %}selected{% endif %}>
+                Cadastro
+            </option>
+            <option value="edicao"
+                {% if acao == "edicao" %}selected{% endif %}>
+                Edicao
+            </option>
+            <option value="exclusao"
+                {% if acao == "exclusao" %}selected{% endif %}>
+                Exclusao
+            </option>
+            <option value="restauracao"
+                {% if acao == "restauracao" %}selected{% endif %}>
+                Restauracao
+            </option>
+        </select>
+    </div>
+
+    <div>
+        <label for="resultado">Resultado:</label>
+        <select name="resultado" id="resultado">
+            <option value="">Todos</option>
+            <option value="iniciada"
+                {% if resultado == "iniciada" %}selected{% endif %}>
+                Iniciada
+            </option>
+            <option value="sucesso"
+                {% if resultado == "sucesso" %}selected{% endif %}>
+                Sucesso
+            </option>
+            <option value="nao_confirmada"
+                {% if resultado == "nao_confirmada" %}selected{% endif %}>
+                Nao confirmada
+            </option>
+        </select>
+    </div>
+
+    <div>
+        <label for="recurso">Recurso:</label>
+        <input type="text" id="recurso"
+               name="recurso" value="{{ recurso }}">
+    </div>
+
+    <button type="submit">Filtrar</button>
+
+    <a href="{% url 'auditoria_dns' %}">
+        Limpar filtros
+    </a>
+
+</form>
+
+        <p>Total de eventos: {{ pagina.paginator.count }}</p>
+
+        <table>
+            <thead>
+                <tr>
+                    <th>Data e hora</th>
+                    <th>Usuario</th>
+                    <th>Perfil</th>
+                    <th>Acao</th>
+                    <th>Recurso</th>
+                    <th>Resultado</th>
+                    <th>Correlacao</th>
+                </tr>
+            </thead>
+
+            <tbody>
+
+                {% for registro in pagina %}
+                <tr>
+                    <td>
+                        {{ registro.data|timezone:"America/Fortaleza"|date:"d/m/Y H:i:s" }}
+                    </td>
+
+                    <td>{{ registro.nome_usuario }}</td>
+                    <td>{{ registro.perfil }}</td>
+                    <td>{{ registro.acao }}</td>
+                    <td>{{ registro.recurso }}</td>
+
+                    <td class="{{ registro.resultado }}">
+                        {{ registro.resultado }}
+                    </td>
+
+                    <td class="correlacao">
+                        {{ registro.correlacao }}
+                    </td>
+                </tr>
+
+                {% empty %}
+                <tr>
+                    <td colspan="7">
+                        Nenhum registro de auditoria.
+                    </td>
+                </tr>
+                {% endfor %}
+
+            </tbody>
+        </table>
+
+        <div class="paginacao">
+
+            {% if pagina.has_previous %}
+                <a href="?page={{ pagina.previous_page_number }}">
+                    Anterior
+                </a>
+            {% endif %}
+
+            <span>
+                Pagina {{ pagina.number }}
+                de {{ pagina.paginator.num_pages }}
+            </span>
+
+            {% if pagina.has_next %}
+                <a href="?page={{ pagina.next_page_number }}">
+                    Proxima
+                </a>
+            {% endif %}
+
+        </div>
+
+    </div>
+
+</body>
+</html>

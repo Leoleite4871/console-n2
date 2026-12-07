@@ -1,0 +1,1039 @@
+#!/usr/bin/python3 -I
+import time
+import fcntl
+import os
+import tempfile
+import shutil
+from datetime import datetime
+import sys
+import subprocess
+import re
+import ipaddress
+from pathlib import Path
+
+ZONA = Path("/etc/bind/db.empresa.test")
+BACKUP = Path("/var/backups/console-dns")
+DOMINIO = "empresa.test"
+
+
+def validar_zona():
+    resultado = subprocess.run(
+        [
+            "/usr/bin/named-checkzone",
+            DOMINIO,
+            str(ZONA)
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10
+    )
+
+    print(resultado.stdout.strip())
+
+    if resultado.returncode != 0:
+        print(resultado.stderr.strip())
+        sys.exit(1)
+def validar_registro(nome, valor):
+    if not re.fullmatch(
+        r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?",
+        nome
+    ):
+        raise ValueError("Nome DNS invalido.")
+
+    if nome in ("ns", "site", "mail", "console"):
+        raise ValueError("Registro protegido.")
+
+    try:
+        ipaddress.IPv4Address(valor)
+    except ValueError:
+        raise ValueError("Endereco IPv4 invalido.")
+
+    return True
+def registro_existe(nome):
+    for linha in ZONA.read_text().splitlines():
+        partes = linha.split(";")[0].split()
+
+        if len(partes) >= 4:
+            if partes[0].lower() == nome.lower():
+                return True
+
+    return False
+def atualizar_serial(conteudo):
+    padrao = r"(?m)^(\s*)(\d{10})([ \t]*)$"
+
+    def incrementar(match):
+        serial = int(match.group(2)) + 1
+        if serial > 4294967295:
+            raise ValueError("Limite do serial atingido.")
+        return match.group(1) + str(serial) + match.group(3)
+
+    novo, quantidade = re.subn(
+        padrao, incrementar, conteudo, count=1
+    )
+
+    if quantidade != 1:
+        raise ValueError("Serial DNS nao encontrado.")
+
+    return novo
+def preparar_cadastro(nome, valor):
+    validar_registro(nome, valor)
+
+    if registro_existe(nome):
+        raise ValueError("Registro ja existe.")
+
+    conteudo = ZONA.read_text()
+    conteudo = atualizar_serial(conteudo)
+
+    novo_registro = f"{nome} IN A {valor}"
+
+    return conteudo.rstrip() + "\n" + novo_registro + "\n"
+def criar_backup():
+    data = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    destino = BACKUP / f"zona-{data}.bak"
+
+    shutil.copy2(ZONA, destino)
+    os.chown(destino, 0, 0)
+    os.chmod(destino, 0o600)
+
+    return destino
+def validar_conteudo(conteudo):
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        dir=BACKUP,
+        delete=False
+    ) as arquivo:
+        arquivo.write(conteudo)
+        caminho = arquivo.name
+
+    try:
+        resultado = subprocess.run(
+            [
+                "/usr/bin/named-checkzone",
+                DOMINIO,
+                caminho
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10
+        )
+
+        if resultado.returncode != 0:
+            raise ValueError(resultado.stdout + resultado.stderr)
+
+        return resultado.stdout.strip()
+
+    finally:
+        os.unlink(caminho)
+def gravar_zona(conteudo):
+    original = ZONA.stat()
+
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        dir=ZONA.parent,
+        delete=False
+    ) as arquivo:
+        caminho = arquivo.name
+
+        try:
+            arquivo.write(conteudo)
+            arquivo.flush()
+            os.fsync(arquivo.fileno())
+
+            os.chown(
+                caminho,
+                original.st_uid,
+                original.st_gid
+            )
+
+            os.chmod(caminho, 0o644)
+
+            os.replace(caminho, ZONA)
+
+        finally:
+            if os.path.exists(caminho):
+                os.unlink(caminho)
+def recarregar_zona():
+    resultado = subprocess.run(
+        [
+            "/usr/sbin/rndc",
+            "reload",
+            DOMINIO
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15
+    )
+
+    if resultado.returncode != 0:
+        raise RuntimeError(
+            resultado.stdout + resultado.stderr
+        )
+
+    return resultado.stdout.strip()
+
+def aplicar_alteracao(conteudo):
+    validar_conteudo(conteudo)
+
+    padrao = r"(?m)^[ \t]*(\d{10})[ \t]*$"
+    serial = int(re.search(padrao, conteudo).group(1))
+
+    backup = criar_backup()
+    serial_anterior = consultar_serial()
+
+    try:
+        gravar_zona(conteudo)
+        recarregar_zona()
+        confirmar_serial(serial)
+
+    except Exception:
+        try:
+            gravar_zona(backup.read_text())
+            recarregar_zona()
+            confirmar_serial(serial_anterior)
+
+        except Exception as erro:
+            raise RuntimeError(
+                "Falha critica na restauracao."
+            ) from erro
+
+        raise RuntimeError(
+            "Alteracao cancelada. Backup restaurado."
+        )
+
+    return backup
+def cadastrar_registro(nome, valor):
+    caminho_lock = BACKUP / "dns.lock"
+
+    with open(caminho_lock, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+
+        try:
+            conteudo = preparar_cadastro(nome, valor)
+            backup = aplicar_alteracao(conteudo)
+
+            return backup
+
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+def consultar_serial():
+    resultado = subprocess.run(
+        [
+            "/usr/bin/dig",
+            "@127.0.0.1",
+            DOMINIO,
+            "SOA",
+            "+short",
+            "+time=2",
+            "+tries=1"
+        ],
+        capture_output=True,
+        text=True,
+        timeout=5
+    )
+
+    partes = resultado.stdout.split()
+
+    if resultado.returncode != 0 or len(partes) != 7:
+        raise RuntimeError("Falha na consulta SOA.")
+
+    return int(partes[2])
+
+
+def confirmar_serial(esperado):
+    for tentativa in range(5):
+        try:
+            if consultar_serial() == esperado:
+                return True
+        except (RuntimeError, ValueError, subprocess.TimeoutExpired):
+            pass
+
+        time.sleep(1)
+
+    raise RuntimeError("Serial DNS nao confirmado.")
+def preparar_edicao(nome, valor):
+    validar_registro(nome, valor)
+
+    conteudo = ZONA.read_text()
+
+    padrao = (
+        rf"(?mi)^{re.escape(nome)}"
+        r"[ \t]+IN[ \t]+A[ \t]+"
+        r"[0-9.]+[ \t]*$"
+    )
+
+    novo, quantidade = re.subn(
+        padrao,
+        f"{nome} IN A {valor}",
+        conteudo
+    )
+
+    if quantidade != 1:
+        raise ValueError(
+            "Registro A inexistente ou duplicado."
+        )
+
+    return atualizar_serial(novo)
+
+def editar_registro(nome, valor):
+    caminho_lock = BACKUP / "dns.lock"
+
+    with open(caminho_lock, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+
+        try:
+            conteudo = preparar_edicao(nome, valor)
+            backup = aplicar_alteracao(conteudo)
+
+            return backup
+
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+def preparar_exclusao(nome):
+    validar_registro(nome, "127.0.0.1")
+
+    conteudo = ZONA.read_text()
+
+    padrao = (
+        rf"(?mi)^{re.escape(nome)}"
+        r"[ \t]+IN[ \t]+A[ \t]+"
+        r"[0-9.]+[ \t]*\n"
+    )
+
+    novo, quantidade = re.subn(
+        padrao,
+        "",
+        conteudo
+    )
+
+    if quantidade != 1:
+        raise ValueError(
+            "Registro A inexistente ou duplicado."
+        )
+
+    return atualizar_serial(novo)
+
+def excluir_registro(nome):
+    caminho_lock = BACKUP / "dns.lock"
+
+    with open(caminho_lock, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+
+        try:
+            conteudo = preparar_exclusao(nome)
+            backup = aplicar_alteracao(conteudo)
+
+            return backup
+
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+def preparar_restauracao(nome_backup):
+    if not re.fullmatch(
+        r"zona-\d{8}-\d{6}-\d{6}\.bak",
+        nome_backup
+    ):
+        raise ValueError("Nome de backup invalido.")
+
+    caminho = BACKUP / nome_backup
+
+    if not caminho.is_file() or caminho.is_symlink():
+        raise ValueError("Backup invalido ou inexistente.")
+
+    conteudo = caminho.read_text()
+
+    serial = consultar_serial() + 1
+
+    if serial > 4294967295:
+        raise ValueError("Limite do serial atingido.")
+
+    padrao = r"(?m)^([ \t]*)\d{10}([ \t]*)$"
+
+    novo, quantidade = re.subn(
+        padrao,
+        lambda m: m.group(1) + str(serial) + m.group(2),
+        conteudo,
+        count=1
+    )
+
+    if quantidade != 1:
+        raise ValueError("Serial nao encontrado.")
+
+    return novo
+
+def restaurar_backup(nome_backup):
+    caminho_lock = BACKUP / "dns.lock"
+
+    with open(caminho_lock, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+
+        try:
+            conteudo = preparar_restauracao(nome_backup)
+            backup = aplicar_alteracao(conteudo)
+
+            return backup
+
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+def registrar_auditoria(acao, recurso, resultado, correlacao=None):
+    import json
+    import uuid
+
+    registro = {
+        "id": str(uuid.uuid4()),
+        "correlacao": correlacao or str(uuid.uuid4()),
+        "data": datetime.now().astimezone().isoformat(),
+        "usuario_sistema": os.environ.get("SUDO_USER", "root"),
+        "acao": acao,
+        "recurso": recurso,
+        "resultado": resultado
+    }
+
+    with open(
+        "/var/log/console-n2/dns-audit.log",
+        "a",
+        encoding="utf-8"
+    ) as arquivo:
+        arquivo.write(json.dumps(registro) + "\n")
+
+def executar_operacao(
+    acao, recurso, funcao, *args, correlacao=None
+):
+    import uuid
+
+    if correlacao is None:
+        correlacao = str(uuid.uuid4())
+    else:
+        correlacao = str(uuid.UUID(correlacao))
+
+    registrar_auditoria(
+        acao, recurso, "iniciada", correlacao
+    )
+
+    try:
+        resultado = funcao(*args)
+    except Exception:
+        registrar_auditoria(
+            acao, recurso, "falha", correlacao
+        )
+        raise
+
+    registrar_auditoria(
+        acao, recurso, "sucesso", correlacao
+    )
+
+    return resultado
+
+def ler_solicitacao():
+    import json
+
+    entrada = sys.stdin.buffer.read(4097)
+
+    if len(entrada) > 4096:
+        raise ValueError("Solicitacao muito grande.")
+
+    try:
+        dados = json.loads(entrada)
+    except (ValueError, UnicodeError):
+        raise ValueError("JSON invalido.")
+
+    if not isinstance(dados, dict):
+        raise ValueError("Formato invalido.")
+
+    return dados
+
+def validar_solicitacao(dados):
+    import uuid
+
+    operacoes = {
+        "cadastro": {"acao", "nome", "valor"},
+        "edicao": {"acao", "nome", "valor"},
+        "exclusao": {"acao", "nome"},
+        "restauracao": {"acao", "backup"},
+        "listar_backups": {"acao"}
+    }
+
+    operacoes.update({
+        "iniciar": {"acao"},
+        "parar": {"acao"},
+        "reiniciar": {"acao"}
+    })
+
+    operacoes["listar_logs"] = {"acao"}
+
+    operacoes.update({
+        "listar_backups_ptr": {"acao"},
+        "restauracao_ptr": {"acao", "backup"}
+    })
+
+    operacoes.update({
+        "cadastro_ptr": {"acao", "nome", "valor"},
+        "edicao_ptr": {"acao", "nome", "valor"},
+        "exclusao_ptr": {"acao", "nome"}
+    })
+
+    operacoes.update({
+        "cadastro_tipado": {"acao", "nome", "tipo", "valor"},
+        "edicao_tipado": {"acao", "nome", "tipo", "valor"},
+        "exclusao_tipado": {"acao", "nome", "tipo"}
+    })
+
+    acao = dados.get("acao")
+
+    if not isinstance(acao, str):
+        raise ValueError("Acao invalida.")
+
+    if acao not in operacoes:
+        raise ValueError("Operacao nao autorizada.")
+
+    campos = operacoes[acao].copy()
+
+    if "correlacao" in dados:
+        if acao == "listar_backups":
+            raise ValueError("Campo nao permitido.")
+
+        campos.add("correlacao")
+
+    if set(dados) != campos:
+        raise ValueError("Campos invalidos.")
+
+    for valor in dados.values():
+        if not isinstance(valor, str):
+            raise ValueError("Tipo de dado invalido.")
+
+        if not valor or len(valor) > 255:
+            raise ValueError("Valor invalido.")
+
+    if "correlacao" in dados:
+        uuid.UUID(dados["correlacao"])
+
+    return acao
+
+def processar_solicitacao(dados):
+    acao = validar_solicitacao(dados)
+    correlacao = dados.get("correlacao")
+
+    if acao in (
+        "cadastro_ptr",
+        "edicao_ptr",
+        "exclusao_ptr"
+    ):
+        operacao = acao.removesuffix("_ptr")
+
+        return executar_operacao(
+            operacao,
+            dados["nome"] + "/PTR",
+            operar_ptr,
+            operacao,
+            dados["nome"],
+            dados.get("valor"),
+            correlacao=correlacao
+        )
+
+
+    if acao in (
+        "cadastro_tipado",
+        "edicao_tipado",
+        "exclusao_tipado"
+    ):
+        operacao = acao.removesuffix("_tipado")
+
+        return executar_operacao(
+            operacao,
+            dados["nome"] + "/" + dados["tipo"],
+            operar_registro_tipado,
+            operacao,
+            dados["nome"],
+            dados["tipo"],
+            dados.get("valor"),
+            correlacao=correlacao
+        )
+
+
+    if acao == "cadastro":
+        return executar_operacao(
+            acao,
+            dados["nome"],
+            cadastrar_registro,
+            dados["nome"],
+            dados["valor"],
+            correlacao=correlacao
+        )
+
+    if acao == "edicao":
+        return executar_operacao(
+            acao,
+            dados["nome"],
+            editar_registro,
+            dados["nome"],
+            dados["valor"],
+            correlacao=correlacao
+        )
+
+    if acao == "exclusao":
+        return executar_operacao(
+            acao,
+            dados["nome"],
+            excluir_registro,
+            dados["nome"],
+            correlacao=correlacao
+        )
+
+    if acao == "restauracao":
+        return executar_operacao(
+            acao,
+            dados["backup"],
+            restaurar_backup,
+            dados["backup"],
+            correlacao=correlacao
+        )
+
+def listar_backups():
+    backups = []
+
+    for caminho in BACKUP.glob("zona-*.bak"):
+        if caminho.is_symlink():
+            continue
+
+        if not caminho.is_file():
+            continue
+
+        if not re.fullmatch(
+            r"zona-\d{8}-\d{6}-\d{6}\.bak",
+            caminho.name
+        ):
+            continue
+
+        backups.append(caminho.name)
+
+    return sorted(backups, reverse=True)
+
+
+def controlar_servico_dns(acao):
+    comandos = {
+        "iniciar": "start",
+        "parar": "stop",
+        "reiniciar": "restart"
+    }
+
+    if acao not in comandos:
+        raise ValueError("Operacao nao autorizada.")
+
+    with open(BACKUP / "dns.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+
+        try:
+            resultado = subprocess.run(
+                ["/usr/bin/systemctl",
+                 comandos[acao], "named"],
+                capture_output=True,
+                text=True,
+                timeout=30
+            )
+
+            if resultado.returncode != 0:
+                raise RuntimeError("Falha no controle do DNS.")
+
+            estado = subprocess.run(
+                ["/usr/bin/systemctl",
+                 "is-active", "named"],
+                capture_output=True,
+                text=True,
+                timeout=5
+            ).stdout.strip()
+
+            esperado = (
+                "inactive" if acao == "parar"
+                else "active"
+            )
+
+            if estado != esperado:
+                raise RuntimeError("Estado nao confirmado.")
+
+            return estado
+
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+
+def consultar_logs_dns():
+    resultado = subprocess.run(
+        [
+            "/usr/bin/journalctl",
+            "-u", "named.service",
+            "-n", "100",
+            "--no-pager",
+            "--output=short-iso"
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10
+    )
+
+    if resultado.returncode != 0:
+        raise RuntimeError("Falha na leitura dos logs.")
+
+    return resultado.stdout.splitlines()
+
+
+
+def validar_registro_tipado(nome, tipo, valor):
+    tipo = tipo.upper()
+
+    if tipo not in ("A", "AAAA", "CNAME", "MX"):
+        raise ValueError("Tipo DNS nao autorizado.")
+
+    if not re.fullmatch(
+        r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?",
+        nome
+    ):
+        raise ValueError("Nome DNS invalido.")
+
+    if nome in ("ns", "site", "mail", "console"):
+        raise ValueError("Registro protegido.")
+
+    if tipo == "A":
+        return str(ipaddress.IPv4Address(valor))
+
+    if tipo == "AAAA":
+        return str(ipaddress.IPv6Address(valor))
+
+    def validar_destino(destino):
+        destino = destino.lower().rstrip(".")
+
+        if len(destino) > 253:
+            raise ValueError("Dominio muito longo.")
+
+        partes = destino.split(".")
+
+        if len(partes) < 2:
+            raise ValueError("Informe um dominio completo.")
+
+        for parte in partes:
+            if not re.fullmatch(
+                r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?",
+                parte
+            ):
+                raise ValueError("Dominio invalido.")
+
+        if destino == nome + "." + DOMINIO:
+            raise ValueError("Referencia ao proprio registro.")
+
+        return destino + "."
+
+    if tipo == "CNAME":
+        return validar_destino(valor)
+
+    if tipo == "MX":
+        partes = valor.split()
+
+        if len(partes) != 2:
+            raise ValueError("Informe prioridade e dominio.")
+
+        prioridade, destino = partes
+
+        if not re.fullmatch(r"[0-9]{1,5}", prioridade):
+            raise ValueError("Prioridade invalida.")
+
+        prioridade = int(prioridade)
+
+        if not 0 <= prioridade <= 65535:
+            raise ValueError("Prioridade invalida.")
+
+        return str(prioridade) + " " + validar_destino(destino)
+
+
+
+def operar_registro_tipado(acao, nome, tipo, valor=None):
+    tipo = tipo.upper()
+
+    if tipo not in ("A", "AAAA", "CNAME", "MX"):
+        raise ValueError("Tipo nao autorizado.")
+
+    exemplos = {
+        "A": "127.0.0.1",
+        "AAAA": "::1",
+        "CNAME": "site.empresa.test.",
+        "MX": "10 mail.empresa.test."
+    }
+
+    if acao == "exclusao":
+        validar_registro_tipado(nome, tipo, exemplos[tipo])
+    else:
+        valor = validar_registro_tipado(nome, tipo, valor)
+
+    with open(BACKUP / "dns.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+
+        try:
+            conteudo = ZONA.read_text()
+
+            padrao_nome = (
+                rf"(?mi)^[ \t]*{re.escape(nome)}"
+                r"[ \t]+IN[ \t]+([A-Z0-9]+)"
+                r"[ \t]+[^\n]+$"
+            )
+
+            tipos_existentes = [
+                item.upper()
+                for item in re.findall(padrao_nome, conteudo)
+            ]
+
+            padrao = (
+                rf"(?mi)^[ \t]*{re.escape(nome)}"
+                rf"[ \t]+IN[ \t]+{re.escape(tipo)}"
+                r"[ \t]+[^\n]+$"
+            )
+
+            if acao == "cadastro":
+                if tipo in tipos_existentes:
+                    raise ValueError("Registro duplicado.")
+
+                if tipo == "CNAME" and tipos_existentes:
+                    raise ValueError("Conflito com CNAME.")
+
+                if "CNAME" in tipos_existentes:
+                    raise ValueError("Conflito com CNAME existente.")
+
+                novo = (
+                    conteudo.rstrip()
+                    + f"\n{nome} IN {tipo} {valor}\n"
+                )
+
+            elif acao == "edicao":
+                novo, quantidade = re.subn(
+                    padrao,
+                    f"{nome} IN {tipo} {valor}",
+                    conteudo
+                )
+
+                if quantidade != 1:
+                    raise ValueError("Registro inexistente ou ambiguo.")
+
+            elif acao == "exclusao":
+                novo, quantidade = re.subn(
+                    padrao + r"\n?",
+                    "",
+                    conteudo
+                )
+
+                if quantidade != 1:
+                    raise ValueError("Registro inexistente ou ambiguo.")
+
+            else:
+                raise ValueError("Acao invalida.")
+
+            novo = atualizar_serial(novo)
+
+            return aplicar_alteracao(novo)
+
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+
+def operar_ptr(acao, endereco, destino=None):
+    global ZONA, BACKUP, DOMINIO
+
+    ip = ipaddress.IPv4Address(endereco)
+
+    rede = ipaddress.IPv4Network("192.168.100.0/24")
+
+    if ip not in rede:
+        raise ValueError("Endereco fora da rede autorizada.")
+
+    if ip in (
+        rede.network_address,
+        rede.broadcast_address,
+        ipaddress.IPv4Address("192.168.100.10")
+    ):
+        raise ValueError("Endereco protegido.")
+
+    nome = str(ip).split(".")[-1]
+
+    if acao != "exclusao":
+        destino = validar_registro_tipado(
+            "ptr-validacao", "CNAME", destino
+        )
+
+    zona_original = ZONA
+    backup_original = BACKUP
+    dominio_original = DOMINIO
+
+    with open(backup_original / "dns.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+
+        try:
+            ZONA = Path("/etc/bind/db.192.168.100")
+            BACKUP = Path("/var/backups/console-dns-reverso")
+            DOMINIO = "100.168.192.in-addr.arpa"
+
+            conteudo = ZONA.read_text()
+
+            padrao = (
+                rf"(?mi)^[ \t]*{re.escape(nome)}"
+                r"[ \t]+IN[ \t]+PTR[ \t]+[^\n]+$"
+            )
+
+            existentes = re.findall(padrao, conteudo)
+
+            if acao == "cadastro":
+                if existentes:
+                    raise ValueError("PTR ja existente.")
+
+                novo = (
+                    conteudo.rstrip()
+                    + f"\n{nome} IN PTR {destino}\n"
+                )
+
+            elif acao == "edicao":
+                novo, quantidade = re.subn(
+                    padrao,
+                    f"{nome} IN PTR {destino}",
+                    conteudo
+                )
+
+                if quantidade != 1:
+                    raise ValueError("PTR inexistente ou ambiguo.")
+
+            elif acao == "exclusao":
+                novo, quantidade = re.subn(
+                    padrao + r"\n?",
+                    "",
+                    conteudo
+                )
+
+                if quantidade != 1:
+                    raise ValueError("PTR inexistente ou ambiguo.")
+
+            else:
+                raise ValueError("Acao invalida.")
+
+            novo = atualizar_serial(novo)
+
+            return aplicar_alteracao(novo)
+
+        finally:
+            ZONA = zona_original
+            BACKUP = backup_original
+            DOMINIO = dominio_original
+
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+
+def operar_backup_reverso(acao, nome=None):
+    global ZONA, BACKUP, DOMINIO
+
+    originais = (ZONA, BACKUP, DOMINIO)
+
+    with open(BACKUP / "dns.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+
+        try:
+            ZONA = Path("/etc/bind/db.192.168.100")
+            BACKUP = Path("/var/backups/console-dns-reverso")
+            DOMINIO = "100.168.192.in-addr.arpa"
+
+            if acao == "listar":
+                return listar_backups()
+
+            if acao == "restaurar":
+                conteudo = preparar_restauracao(nome)
+                return aplicar_alteracao(conteudo)
+
+            raise ValueError("Acao invalida.")
+
+        finally:
+            ZONA, BACKUP, DOMINIO = originais
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def main():
+    import json
+
+    if len(sys.argv) == 2 and sys.argv[1] == "validar":
+        validar_zona()
+        return
+
+    if len(sys.argv) != 1:
+        sys.exit("Operacao nao autorizada.")
+
+    try:
+        dados = ler_solicitacao()
+        acao = validar_solicitacao(dados)
+
+        if acao == "listar_backups":
+            print(json.dumps({
+                "sucesso": True,
+                "backups": listar_backups()
+            }))
+            return
+
+        if acao in ("iniciar", "parar", "reiniciar"):
+            estado = executar_operacao(
+                acao,
+                "named",
+                controlar_servico_dns,
+                acao,
+                correlacao=dados.get("correlacao")
+            )
+
+            print(json.dumps({
+                "sucesso": True,
+                "estado": estado
+            }))
+            return
+
+        if acao == "listar_logs":
+            print(json.dumps({
+                "sucesso": True,
+                "logs": consultar_logs_dns()
+            }))
+            return
+
+        if acao == "listar_backups_ptr":
+            print(json.dumps({
+                "sucesso": True,
+                "backups": operar_backup_reverso("listar")
+            }))
+            return
+
+        if acao == "restauracao_ptr":
+            backup = executar_operacao(
+                "restauracao",
+                "PTR/" + dados["backup"],
+                operar_backup_reverso,
+                "restaurar",
+                dados["backup"],
+                correlacao=dados.get("correlacao")
+            )
+        else:
+            backup = processar_solicitacao(dados)
+
+        print(json.dumps({
+            "sucesso": True,
+            "backup": backup.name
+        }))
+
+    except ValueError:
+        print(json.dumps({
+            "sucesso": False,
+            "erro": "Solicitacao rejeitada."
+        }))
+        sys.exit(1)
+
+    except Exception:
+        print(json.dumps({
+            "sucesso": False,
+            "erro": "Falha na operacao DNS."
+        }))
+        sys.exit(1)
+
+
+
+if __name__ == "__main__":
+    main()

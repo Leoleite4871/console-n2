@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Gerenciamento DNS</title>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #f1f5f9;
+            margin: 0;
+            padding: 30px;
+            color: #1e293b;
+        }
+
+        .container {
+            max-width: 1000px;
+            margin: auto;
+        }
+
+        .card {
+            background: white;
+            padding: 25px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 8px #00000015;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        th, td {
+            padding: 14px;
+            text-align: left;
+            border-bottom: 1px solid #ddd;
+        }
+
+        th {
+            background: #e2e8f0;
+        }
+
+        .ativo {
+            color: #15803d;
+            font-weight: bold;
+        }
+
+        .erro {
+            color: #b91c1c;
+            font-weight: bold;
+        }
+
+        .botao {
+            display: inline-block;
+            background: #2563eb;
+            color: white;
+            padding: 12px 18px;
+            border-radius: 6px;
+            text-decoration: none;
+        }
+    </style>
+</head>
+
+<body>
+<div class="container">
+
+    <a class="botao" href="{% url 'inicio' %}">
+        Voltar ao painel
+    </a>
+
+    <h1>Gerenciamento DNS</h1>
+<p>
+    <a href="{% url 'logs_dns' %}"
+       style="background:#1e293b;color:white;
+              padding:10px 16px;
+              border-radius:6px;
+              text-decoration:none;">
+        Logs do BIND9
+    </a>
+</p>
+
+<div class="card">
+    <h2>Controle administrativo do DNS</h2>
+
+    <p>Selecione a operacao desejada.</p>
+
+    <form method="post"
+          action="{% url 'controlar_dns' %}">
+
+        {% csrf_token %}
+
+        <p>
+            <label>
+                <input type="checkbox"
+                       name="confirmacao"
+                       value="sim"
+                       required>
+                Confirmo a operacao administrativa.
+            </label>
+        </p>
+
+        <div style="display:flex;
+                    flex-wrap:wrap;
+                    gap:12px;">
+
+            <button type="submit"
+                    name="acao"
+                    value="iniciar"
+                    style="background:#15803d;color:white;"
+                    onclick="return confirm('Iniciar o DNS?')">
+                Iniciar DNS
+            </button>
+
+            <button type="submit"
+                    name="acao"
+                    value="parar"
+                    style="background:#b91c1c;color:white;"
+                    onclick="return confirm('Parar o DNS interrompe a resolucao de nomes. Continuar?')">
+                Parar DNS
+            </button>
+
+            <button type="submit"
+                    name="acao"
+                    value="reiniciar"
+                    style="background:#2563eb;color:white;"
+                    onclick="return confirm('Reiniciar o DNS?')">
+                Reiniciar DNS
+            </button>
+
+        </div>
+    </form>
+
+    <p><small>
+        Todas as operacoes sao auditadas.
+        A parada pode interromper consultas DNS.
+    </small></p>
+</div>
+
+<div class="card">
+    <h2>Monitoramento em tempo real</h2>
+
+    <p id="dns-monitor-status" role="status">
+        Carregando...
+    </p>
+
+    <div style="display:grid;
+                grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
+                gap:12px;">
+
+        <div>Estado: <strong id="dns-estado">-</strong></div>
+        <div>Processo: <strong id="dns-subestado">-</strong></div>
+        <div>PID: <strong id="dns-pid">-</strong></div>
+        <div>TCP 53: <strong id="dns-tcp">-</strong></div>
+        <div>UDP 53: <strong id="dns-udp">-</strong></div>
+        <div>Latencia: <strong id="dns-latencia">-</strong></div>
+        <div>Serial: <strong id="dns-serial">-</strong></div>
+        <div>Consulta: <strong id="dns-consulta">-</strong></div>
+
+    </div>
+
+    <p>Ativacao: <span id="dns-ativacao">-</span></p>
+    <p>Ultima coleta: <span id="dns-coleta">-</span></p>
+    <small>Fonte: systemd, ss e dig. Atualizacao a cada 5 segundos.</small>
+</div>
+
+<script>
+(function () {
+    let ultimaColeta = 0;
+    let ocupado = false;
+
+    const status = document.getElementById("dns-monitor-status");
+
+    function preencher(campo, valor) {
+        document.getElementById("dns-" + campo).textContent =
+            valor ?? "-";
+    }
+
+    async function atualizarDNS() {
+        if (ocupado) return;
+        ocupado = true;
+
+        try {
+            const resposta = await fetch(
+                "{% url 'api_monitoramento_dns' %}",
+                {
+                    cache: "no-store",
+                    signal: AbortSignal.timeout(4500)
+                }
+            );
+
+            if (!resposta.ok) {
+                throw new Error("Falha na consulta");
+            }
+
+            const dados = await resposta.json();
+
+            for (const campo of [
+                "estado", "subestado", "pid",
+                "tcp", "udp", "serial", "consulta",
+                "ativacao"
+            ]) {
+                preencher(campo, dados[campo]);
+            }
+
+            preencher(
+                "latencia",
+                dados.latencia === null
+                    ? "Indisponivel"
+                    : dados.latencia + " ms"
+            );
+
+            preencher(
+                "coleta",
+                new Date(dados.coleta).toLocaleString(
+                    "pt-BR",
+                    {timeZone: "America/Fortaleza"}
+                )
+            );
+
+            ultimaColeta = new Date(dados.coleta).getTime();
+
+            const saudavel =
+                dados.estado === "active" &&
+                dados.consulta === "NOERROR" &&
+                dados.tcp === "aberta" &&
+                dados.udp === "aberta";
+
+            status.textContent = saudavel
+                ? "DNS operacional"
+                : "DNS indisponivel ou degradado";
+
+            status.style.color = saudavel
+                ? "green" : "red";
+
+        } catch (erro) {
+            status.textContent = "Falha na atualizacao";
+            status.style.color = "red";
+        } finally {
+            ocupado = false;
+        }
+    }
+
+    atualizarDNS();
+    setInterval(atualizarDNS, 5000);
+
+    setInterval(function () {
+        if (ultimaColeta &&
+            Date.now() - ultimaColeta > 15000) {
+            status.textContent = "Dados desatualizados";
+            status.style.color = "orange";
+        }
+    }, 1000);
+})();
+</script>
+
+ <p>
+    <a href="{% url 'auditoria_dns' %}"
+       style="display: inline-block;
+              background: #1e293b;
+              color: white;
+              padding: 12px 18px;
+              border-radius: 6px;
+              text-decoration: none;">
+        Historico de auditoria
+    </a>
+</p>
+    <p>Servidor de nomes interno - BIND9</p>
+
+    {% if erro %}
+        <div class="card erro">
+            {{ erro }}
+        </div>
+    {% else %}
+
+        <div class="card">
+            <h2>Informações do serviço</h2>
+
+            <p>Status:
+                {% if dns.status == "active" %}
+                    <span class="ativo">Ativo</span>
+                {% else %}
+                    <span class="erro">{{ dns.status }}</span>
+                {% endif %}
+            </p>
+
+            <p>Servidor: {{ dns.servidor }}</p>
+            <p>Zona: {{ dns.zona }}</p>
+            <p>Porta configurada: {{ dns.porta }}</p>
+        </div>
+
+        <div class="card">
+<h2>Cadastrar registro DNS</h2>
+
+{% for message in messages %}
+    <p>{{ message }}</p>
+{% endfor %}
+
+<form method="post" action="{% url 'cadastrar_dns' %}">
+    {% csrf_token %}
+
+    <label for="nome">Nome do registro:</label>
+    <input type="text" id="nome" name="nome"
+           placeholder="exemplo" maxlength="63" required>
+
+
+    <label for="tipo">Tipo de registro:</label>
+
+    <select id="tipo" name="tipo" required>
+        <option value="A">A - IPv4</option>
+        <option value="AAAA">AAAA - IPv6</option>
+        <option value="CNAME">CNAME - Alias</option>
+        <option value="MX">MX - E-mail</option>
+        <option value="PTR">PTR - Reverso</option>
+    </select>
+
+<label for="valor">Valor do registro:</label>
+    <input type="text" id="valor" name="valor"
+           placeholder="192.168.100.50" required>
+
+    <button type="submit">Cadastrar registro</button>
+</form>
+
+<hr>
+
+<h2>Editar registro DNS</h2>
+
+<form method="post" action="{% url 'editar_dns' %}"
+      onsubmit="return confirm('Confirma a alteracao deste registro DNS?');">
+
+    {% csrf_token %}
+
+    <label for="editar_nome">Nome do registro:</label>
+    <input type="text" id="editar_nome" name="nome"
+           placeholder="testeweb" maxlength="63" required>
+
+
+    <label for="editar_tipo">Tipo de registro:</label>
+
+    <select id="editar_tipo" name="tipo" required>
+        <option value="A">A - IPv4</option>
+        <option value="AAAA">AAAA - IPv6</option>
+        <option value="CNAME">CNAME - Alias</option>
+        <option value="MX">MX - E-mail</option>
+        <option value="PTR">PTR - Reverso</option>
+    </select>
+
+<label for="editar_valor">Novo valor:</label>
+    <input type="text" id="editar_valor" name="valor"
+           placeholder="192.168.100.96" required>
+
+    <button type="submit">Atualizar registro</button>
+
+</form>
+
+<hr>
+
+<h2>Excluir registro DNS</h2>
+
+<form method="post" action="{% url 'excluir_dns' %}"
+      onsubmit="return confirm('Tem certeza que deseja excluir este registro DNS?');">
+
+    {% csrf_token %}
+
+    <label for="excluir_nome">Nome do registro:</label>
+
+    <input type="text" id="excluir_nome" name="nome"
+           placeholder="testeweb" maxlength="63" required>
+
+    <label for="excluir_tipo">Tipo de registro:</label>
+
+    <select id="excluir_tipo" name="tipo" required>
+        <option value="A">A - IPv4</option>
+        <option value="AAAA">AAAA - IPv6</option>
+        <option value="CNAME">CNAME - Alias</option>
+        <option value="MX">MX - E-mail</option>
+        <option value="PTR">PTR - Reverso</option>
+    </select>
+
+
+    <button type="submit"
+            style="background-color: #dc2626; color: white;">
+        Excluir registro
+    </button>
+
+</form>
+
+<hr>
+
+<h2>Restaurar backup DNS</h2>
+<h3>Zona direta - empresa.test</h3>
+
+{% if erro_backups %}
+    <p>{{ erro_backups }}</p>
+{% elif backups %}
+
+<form method="post"
+      action="{% url 'restaurar_dns' %}"
+      onsubmit="return confirm('Deseja restaurar toda a zona DNS?');">
+
+    {% csrf_token %}
+
+    <input type="hidden" name="zona" value="direta">
+    <label for="backup">Selecione o backup:</label>
+
+    <select name="backup" id="backup" required>
+        <option value="">Selecione uma versao</option>
+
+        {% for backup in backups %}
+            <option value="{{ backup }}">
+                {{ backup }}
+            </option>
+        {% endfor %}
+    </select>
+
+    <button type="submit"
+            style="background-color: #d97706;">
+        Restaurar zona direta
+    </button>
+
+</form>
+
+{% else %}
+    <p>Nenhum backup disponivel.</p>
+{% endif %}
+
+<hr>
+
+<h3>Zona reversa - 100.168.192.in-addr.arpa</h3>
+
+{% if erro_backups_ptr %}
+    <p>{{ erro_backups_ptr }}</p>
+{% elif backups_ptr %}
+
+<form method="post"
+      action="{% url 'restaurar_dns' %}"
+      onsubmit="return confirm('Confirma a restauracao da zona reversa?');">
+
+    {% csrf_token %}
+
+    <input type="hidden" name="zona" value="reversa">
+
+    <label for="backup_ptr">Selecione o backup reverso:</label>
+
+    <select name="backup" id="backup_ptr" required>
+        <option value="">Selecione uma versao</option>
+
+        {% for backup in backups_ptr %}
+            <option value="{{ backup }}">
+                {{ backup }}
+            </option>
+        {% endfor %}
+    </select>
+
+    <button type="submit"
+            style="background-color:#d97706;">
+        Restaurar zona reversa
+    </button>
+
+</form>
+
+{% else %}
+    <p>Nenhum backup reverso disponivel.</p>
+{% endif %}
+
+<hr>
+<h2>Registros da zona DNS</h2>
+
+<table>
+    <tr>
+        <th>Nome</th>
+        <th>Tipo</th>
+        <th>Valor</th>
+    </tr>
+
+    {% for registro in registros %}
+    <tr>
+        <td>{{ registro.nome }}</td>
+        <td>{{ registro.tipo }}</td>
+        <td>{{ registro.valor }}</td>
+    </tr>
+    {% empty %}
+    <tr>
+        <td colspan="3">Nenhum registro encontrado.</td>
+    </tr>
+    {% endfor %}
+</table>
+            <h2>Consultas DNS</h2>
+
+            <table>
+                <tr>
+                    <th>Nome</th>
+                    <th>Tipo</th>
+                    <th>Resultado</th>
+                </tr>
+
+                <tr>
+                    <td>site.empresa.test</td>
+                    <td>A</td>
+                    <td>{{ dns.site }}</td>
+                </tr>
+
+                <tr>
+                    <td>mail.empresa.test</td>
+                    <td>A</td>
+                    <td>{{ dns.mail }}</td>
+                </tr>
+
+                <tr>
+                    <td>console.empresa.test</td>
+                    <td>A</td>
+                    <td>{{ dns.console }}</td>
+                </tr>
+
+                <tr>
+                    <td>empresa.test</td>
+                    <td>MX</td>
+                    <td>{{ dns.mx }}</td>
+                </tr>
+            </table>
+        </div>
+
+    {% endif %}
+
+    <a class="botao" href="{% url 'pagina_dns' %}">
+        Atualizar informações
+    </a>
+
+</div>
+
+<script>
+(function () {
+    const exemplos = {
+        A: "192.168.100.50",
+        AAAA: "2001:db8::50",
+        CNAME: "site.empresa.test.",
+        MX: "10 mail.empresa.test.",
+        PTR: "ns.empresa.test."
+    };
+
+    function configurar(tipoId, valorId) {
+        const tipo = document.getElementById(tipoId);
+        const valor = document.getElementById(valorId);
+
+        function atualizar() {
+            valor.placeholder = exemplos[tipo.value];
+
+            const nome = tipo.form.querySelector('[name="nome"]');
+
+            nome.placeholder = tipo.value === "PTR"
+                ? "192.168.100.75"
+                : "exemplo";
+        }
+
+        tipo.addEventListener("change", atualizar);
+        atualizar();
+    }
+
+    configurar("tipo", "valor");
+    configurar("editar_tipo", "editar_valor");
+})();
+</script>
+
+
+<script>
+(function () {
+    const tipo = document.getElementById("excluir_tipo");
+    const nome = document.getElementById("excluir_nome");
+
+    function atualizar() {
+        nome.placeholder = tipo.value === "PTR"
+            ? "192.168.100.75"
+            : "exemplo";
+    }
+
+    tipo.addEventListener("change", atualizar);
+    atualizar();
+})();
+</script>
+
+</body>
+</html>
