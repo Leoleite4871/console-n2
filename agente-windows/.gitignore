@@ -1,0 +1,10 @@
+.venv/
+seguranca/
+__pycache__/
+*.pyc
+*.key
+*.pem
+*.crt
+*.iso
+.env
+.env.*
