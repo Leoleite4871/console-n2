@@ -180,3 +180,18 @@ urlpatterns += [
         name="controlar_dhcp"
     ),
 ]
+
+
+from painel.views_laboratorio import (
+    laboratorio,
+    laboratorio_monitoramento
+)
+
+urlpatterns += [
+    path("laboratorio/", laboratorio, name="laboratorio"),
+    path(
+        "laboratorio/monitoramento/",
+        laboratorio_monitoramento,
+        name="laboratorio_monitoramento"
+    ),
+]

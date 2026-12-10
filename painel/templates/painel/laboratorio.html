@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laboratorio Virtual | Console N2</title>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    background: #0f172a;
+    color: #e2e8f0;
+    font-family: Arial, sans-serif;
+}
+
+header {
+    background: #1e293b;
+    padding: 24px;
+    border-bottom: 1px solid #334155;
+}
+
+main {
+    max-width: 1200px;
+    margin: auto;
+    padding: 24px;
+}
+
+h1, h2 { margin-top: 0; }
+
+a { color: #38bdf8; }
+
+.grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 16px;
+}
+
+.card {
+    background: #1e293b;
+    border: 1px solid #334155;
+    border-radius: 12px;
+    padding: 20px;
+    margin-bottom: 16px;
+}
+
+.valor {
+    font-size: 32px;
+    font-weight: bold;
+    margin: 14px 0;
+}
+
+.secundario { color: #94a3b8; }
+
+.barra {
+    height: 10px;
+    background: #334155;
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+.preenchimento {
+    height: 100%;
+    width: 0;
+    background: #38bdf8;
+    transition: width .4s;
+}
+
+.verde { color: #4ade80; }
+.vermelho { color: #f87171; }
+.amarelo { color: #fbbf24; }
+
+pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.8;
+}
+
+button {
+    padding: 12px 20px;
+    border: 0;
+    border-radius: 8px;
+    background: #334155;
+    color: #94a3b8;
+}
+
+</style>
+</head>
+
+<body>
+
+<header>
+    <a href="/">Voltar ao painel principal</a>
+    <h1>Laboratório Virtual</h1>
+    <p>Gerenciamento de infraestrutura VirtualBox</p>
+</header>
+
+<main>
+
+<section class="card">
+    <h2>Agente Windows</h2>
+    <p id="estado" role="status" class="amarelo">
+        Aguardando comunicação...
+    </p>
+    <p>Host: 192.168.56.1:8765</p>
+    <p>Comunicação interna: HTTPS autenticado</p>
+    <p class="secundario" id="atualizacao">Sem medições</p>
+</section>
+
+<h2>Recursos do computador físico</h2>
+
+<div class="grid">
+
+    <article class="card">
+        <span>Processador</span>
+        <div class="valor" id="cpu">--</div>
+        <div class="barra">
+            <div class="preenchimento" id="barra-cpu"></div>
+        </div>
+        <p class="secundario" id="nucleos">--</p>
+    </article>
+
+    <article class="card">
+        <span>Memória RAM</span>
+        <div class="valor" id="ram">--</div>
+        <div class="barra">
+            <div class="preenchimento" id="barra-ram"></div>
+        </div>
+        <p class="secundario" id="ram-livre">--</p>
+    </article>
+
+    <article class="card">
+        <span>Disco disponível</span>
+        <div class="valor" id="disco">--</div>
+        <p class="secundario">Armazenamento do host</p>
+    </article>
+
+    <article class="card">
+        <span>Máquinas ativas</span>
+        <div class="valor" id="quantidade">--</div>
+        <p class="secundario">VirtualBox</p>
+    </article>
+
+</div>
+
+<section class="card">
+    <h2>Disponibilidade de recursos</h2>
+    <p id="capacidade">Aguardando medição...</p>
+    <p class="secundario">
+        Margem preliminar de segurança: 2048 MiB de RAM.
+    </p>
+</section>
+
+<h2>Catálogo de perfis planejados</h2>
+
+<div class="grid">
+
+    <article class="card">
+        <h2>Linux Básico</h2>
+        <p>1 vCPU</p>
+        <p>1536 MiB de RAM</p>
+        <p>Disco dinâmico de 20 GiB</p>
+        <button disabled>Provisionamento pendente</button>
+    </article>
+
+    <article class="card">
+        <h2>Linux Intermediário</h2>
+        <p>2 vCPUs</p>
+        <p>2048 MiB de RAM</p>
+        <p>Disco dinâmico de 20 GiB</p>
+        <button disabled>Provisionamento pendente</button>
+    </article>
+
+</div>
+
+<section class="card">
+    <h2>Máquinas cadastradas no host</h2>
+    <pre id="maquinas">Aguardando consulta...</pre>
+</section>
+
+<section class="card">
+    <h2>Máquinas em execução</h2>
+    <pre id="ativas">Aguardando consulta...</pre>
+</section>
+
+<p class="secundario">
+    Fonte: Host Windows — psutil e VBoxManage.
+    Intervalo de consulta: 5 segundos.
+</p>
+
+</main>
+
+<script>
+const el = id => document.getElementById(id);
+
+let ultimaConsulta = 0;
+let consultando = false;
+
+async function atualizar() {
+    if (consultando) return;
+    consultando = true;
+
+    try {
+        const resposta = await fetch(
+            "{% url 'laboratorio_monitoramento' %}",
+            {
+                cache: "no-store",
+                signal: AbortSignal.timeout(4500)
+            }
+        );
+
+        if (!resposta.ok || resposta.redirected) {
+            throw new Error("Consulta indisponivel");
+        }
+
+        const d = await resposta.json();
+
+        if (d.estado !== "ativo") {
+            throw new Error("Agente indisponivel");
+        }
+
+        ultimaConsulta = Date.now();
+
+        el("estado").textContent = "Agente conectado";
+        el("estado").className = "verde";
+
+        el("cpu").textContent = d.cpu_percentual + "%";
+        el("ram").textContent = d.ram_percentual + "%";
+        el("disco").textContent = d.disco_livre_gb + " GiB";
+
+        el("nucleos").textContent =
+            d.nucleos_fisicos + " nucleos / " +
+            d.processadores_logicos + " threads";
+
+        el("ram-livre").textContent =
+            d.ram_disponivel_mb + " MiB disponiveis de " +
+            d.ram_total_mb + " MiB";
+
+        el("barra-cpu").style.width = d.cpu_percentual + "%";
+        el("barra-ram").style.width = d.ram_percentual + "%";
+
+        el("maquinas").textContent =
+            d.maquinas || "Nenhuma maquina cadastrada";
+
+        el("ativas").textContent =
+            d.maquinas_ativas || "Nenhuma maquina ativa";
+
+        el("quantidade").textContent =
+            d.maquinas_ativas.trim()
+                ? d.maquinas_ativas.trim().split("\n").length
+                : 0;
+
+        el("atualizacao").textContent =
+            "Ultima medicao: " +
+            new Date(d.data).toLocaleString("pt-BR");
+
+        const livre = d.ram_disponivel_mb - 2048;
+
+        if (livre >= 2048) {
+            el("capacidade").textContent =
+                "RAM suficiente para ambos os perfis, individualmente.";
+            el("capacidade").className = "verde";
+        } else if (livre >= 1536) {
+            el("capacidade").textContent =
+                "RAM suficiente apenas para o perfil basico.";
+            el("capacidade").className = "amarelo";
+        } else {
+            el("capacidade").textContent =
+                "RAM insuficiente para iniciar uma nova maquina.";
+            el("capacidade").className = "vermelho";
+        }
+
+    } catch (erro) {
+        el("estado").textContent =
+            "Agente indisponivel ou consulta interrompida";
+        el("estado").className = "vermelho";
+
+        el("capacidade").textContent =
+            "Disponibilidade nao confirmada.";
+        el("capacidade").className = "amarelo";
+
+    } finally {
+        consultando = false;
+    }
+}
+
+setInterval(() => {
+    if (ultimaConsulta && Date.now() - ultimaConsulta > 15000) {
+        el("estado").textContent = "Dados desatualizados";
+        el("estado").className = "amarelo";
+        el("capacidade").textContent =
+            "Disponibilidade nao confirmada.";
+        el("capacidade").className = "amarelo";
+    }
+}, 1000);
+
+atualizar();
+setInterval(atualizar, 5000);
+</script>
+
+</body>
+</html>

@@ -12,3 +12,4 @@ db.sqlite3
 *.antes_email
 *.antes_publicacao
 *.backup_*
+.agente/

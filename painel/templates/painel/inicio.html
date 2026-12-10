@@ -90,6 +90,9 @@
     <a href="/ssh/">SSH</a>
     <a href="/dns/">DNS</a>
     <a href="/dhcp/">DHCP</a>
+    {% if user.is_superuser %}
+    <a href="/laboratorio/">Laboratorio Virtual</a>
+    {% endif %}
     <a href="#monitoramento">Monitoramento</a>
 </nav>
 
