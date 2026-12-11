@@ -8,6 +8,7 @@ fastapi==0.165.2
 h11==0.16.0
 idna==3.21
 opentelemetry-api==1.46.1
+passlib==1.9.6
 psutil==7.2.2
 pycdlib==1.22.0
 pycparser==3.12
