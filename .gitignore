@@ -15,3 +15,15 @@ db.sqlite3
 .agente/
 
 staticfiles/
+
+# Protecao de credenciais e dados locais
+*.key
+*.pem
+*.p12
+*.pfx
+*.sqlite3
+*.db
+agente-windows/seguranca/
+agente-windows/dados/
+agente-windows/.venv/
+evidencias/
