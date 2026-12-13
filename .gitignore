@@ -13,3 +13,5 @@ db.sqlite3
 *.antes_publicacao
 *.backup_*
 .agente/
+
+staticfiles/

@@ -195,3 +195,34 @@ urlpatterns += [
         name="laboratorio_monitoramento"
     ),
 ]
+
+
+from painel.views_laboratorio import (
+    laboratorio_instancias,
+    laboratorio_capacidade,
+    laboratorio_operacao
+)
+
+urlpatterns += [
+    path(
+        "laboratorio/instancias/",
+        laboratorio_instancias,
+        name="laboratorio_instancias"
+    ),
+    path(
+        "laboratorio/capacidade/",
+        laboratorio_capacidade,
+        name="laboratorio_capacidade"
+    ),
+    path(
+        "laboratorio/instancias/<uuid:identificador>/<str:operacao>/",
+        laboratorio_operacao,
+        name="laboratorio_operacao"
+    ),
+]
+
+from painel.views_laboratorio import laboratorio_criar
+urlpatterns += [path("laboratorio/criar/", laboratorio_criar, name="laboratorio_criar")]
+
+from painel.views_waf import pagina_waf, modo_waf
+urlpatterns += [path("waf/", pagina_waf, name="pagina_waf"), path("waf/modo/", modo_waf, name="modo_waf")]

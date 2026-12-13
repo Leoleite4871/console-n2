@@ -1,4 +1,4 @@
-﻿import os
+import os
 import secrets
 import subprocess
 import psutil
@@ -6,7 +6,24 @@ import psutil
 from datetime import datetime, timezone
 from fastapi import FastAPI, Request, HTTPException
 
+from contextlib import asynccontextmanager
+from gerenciamento.banco import inicializar_banco
+from gerenciamento.recuperacao import recuperar_operacoes
+
+
+@asynccontextmanager
+async def lifespan(app):
+    inicializar_banco()
+
+    recuperadas = recuperar_operacoes()
+
+    print("Operacoes interrompidas:", len(recuperadas))
+
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="Console N2 - Agente Virtual",
     docs_url=None,
     redoc_url=None,
@@ -87,3 +104,7 @@ def inventario():
         "data": datetime.now(timezone.utc).isoformat(),
         "fonte": "Host Windows - psutil e VBoxManage"
     }
+
+from gerenciamento.api import router as gerenciamento_router
+
+app.include_router(gerenciamento_router)

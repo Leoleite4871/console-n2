@@ -85,6 +85,43 @@ button {
     color: #94a3b8;
 }
 
+
+.instancia {
+    border: 1px solid #334155;
+    border-radius: 10px;
+    padding: 18px;
+    margin-top: 15px;
+}
+
+.acoes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 18px;
+}
+
+.acoes button:not(:disabled) {
+    cursor: pointer;
+    color: white;
+}
+
+.btn-iniciar:not(:disabled) {
+    background: #166534;
+}
+
+.btn-desligar:not(:disabled) {
+    background: #991b1b;
+}
+
+.btn-sincronizar:not(:disabled) {
+    background: #0369a1;
+}
+
+.acoes button:disabled {
+    opacity: .45;
+    cursor: not-allowed;
+}
+
 </style>
 </head>
 
@@ -148,11 +185,38 @@ button {
     <h2>Disponibilidade de recursos</h2>
     <p id="capacidade">Aguardando medição...</p>
     <p class="secundario">
-        Margem preliminar de segurança: 2048 MiB de RAM.
+        Capacidade consultada diretamente no agente; uma máquina de laboratório ligada por vez.
     </p>
 </section>
 
-<h2>Catálogo de perfis planejados</h2>
+
+<section class="card">
+    <h2>Gerenciamento de instâncias</h2>
+
+    <form id="csrf-laboratorio" hidden>
+        {% csrf_token %}
+    </form>
+
+    <p class="secundario">
+        Estado registrado pelo agente.
+        Sincronize antes de operar a máquina.
+    </p>
+
+    <p id="mensagem-instancias" role="status">
+        Aguardando consulta...
+    </p>
+
+    <div id="lista-instancias"></div>
+</section>
+
+<section class="card"><h2>Criar instância</h2>
+<form id="criar-vm" class="acoes">
+<label>Nome <input name="nome" required maxlength="44" placeholder="lab-nova" pattern="lab-[a-z0-9]+(-[a-z0-9]+)*"></label>
+<label>Usuário <input name="usuario" required pattern="[a-z][a-z0-9]{2,19}" placeholder="aluno03"></label>
+<label>Perfil <select name="perfil"><option value="basico">Básico</option><option value="intermediario">Intermediário</option></select></label>
+<button id="criar-btn" disabled>Criar máquina</button></form>
+<p id="criar-msg" role="status"></p><div id="credencial" hidden><p>Guarde a senha inicial. Ela não será exibida novamente.</p><code id="senha-inicial"></code> <button type="button" id="ocultar-senha">Ocultar senha</button></div>
+</section><h2>Catálogo de perfis</h2>
 
 <div class="grid">
 
@@ -161,7 +225,7 @@ button {
         <p>1 vCPU</p>
         <p>1536 MiB de RAM</p>
         <p>Disco dinâmico de 20 GiB</p>
-        <button disabled>Provisionamento pendente</button>
+
     </article>
 
     <article class="card">
@@ -169,7 +233,7 @@ button {
         <p>2 vCPUs</p>
         <p>2048 MiB de RAM</p>
         <p>Disco dinâmico de 20 GiB</p>
-        <button disabled>Provisionamento pendente</button>
+
     </article>
 
 </div>
@@ -255,21 +319,6 @@ async function atualizar() {
             "Ultima medicao: " +
             new Date(d.data).toLocaleString("pt-BR");
 
-        const livre = d.ram_disponivel_mb - 2048;
-
-        if (livre >= 2048) {
-            el("capacidade").textContent =
-                "RAM suficiente para ambos os perfis, individualmente.";
-            el("capacidade").className = "verde";
-        } else if (livre >= 1536) {
-            el("capacidade").textContent =
-                "RAM suficiente apenas para o perfil basico.";
-            el("capacidade").className = "amarelo";
-        } else {
-            el("capacidade").textContent =
-                "RAM insuficiente para iniciar uma nova maquina.";
-            el("capacidade").className = "vermelho";
-        }
 
     } catch (erro) {
         el("estado").textContent =
@@ -297,6 +346,323 @@ setInterval(() => {
 
 atualizar();
 setInterval(atualizar, 5000);
+</script>
+
+
+<script>
+(() => {
+    const url = "{% url 'laboratorio_instancias' %}";
+    const lista = document.getElementById("lista-instancias");
+    const mensagem = document.getElementById("mensagem-instancias");
+
+    const csrf = document.querySelector(
+        "#csrf-laboratorio input[name=csrfmiddlewaretoken]"
+    ).value;
+
+    let instancias = [];
+    let ocupado = false;
+    let consultaValida = false;
+    let consultando = false;
+    let ultimaLeitura = 0;
+
+    const confirmadas = new Map();
+    const form = document.getElementById("criar-vm");
+    const criarBtn = document.getElementById("criar-btn");
+    const criarMsg = document.getElementById("criar-msg");
+    let cap = null, capHora = 0, capOcupada = false;
+    function atualizarBotao() {
+        criarBtn.disabled = ocupado || !window.isSecureContext || location.protocol !== "https:" || !cap || Date.now()-capHora >= 15000 || !cap[form.perfil.value]?.permitido;
+    }
+    async function capacidadeReal() {
+        if (capOcupada) return;
+        capOcupada = true;
+        try {
+            const r = await fetch("{% url 'laboratorio_capacidade' %}", {cache:"no-store", signal:AbortSignal.timeout(4500)});
+            if (!r.ok || r.redirected) throw Error();
+            cap = await r.json(); capHora = Date.now();
+            el("capacidade").textContent = `Vagas: ${cap.vagas_disponiveis} de ${cap.limite_instancias}. ` + ["basico","intermediario"].map(p => p+": "+(cap[p].permitido?"permitido":cap[p].motivos.join(", "))).join(" | ");
+            el("capacidade").className = cap.vagas_disponiveis ? "verde" : "amarelo";
+        } catch(e) { cap=null; el("capacidade").textContent="Capacidade não confirmada."; }
+        finally { capOcupada=false; atualizarBotao(); }
+    }
+    form.addEventListener("change", atualizarBotao);
+    if (location.protocol !== "https:") criarMsg.textContent="Criação disponível somente após configurar HTTPS no painel.";
+    el("ocultar-senha").onclick=()=>{el("senha-inicial").textContent="";el("credencial").hidden=true;};
+    form.addEventListener("submit", async e=>{
+        e.preventDefault(); atualizarBotao(); if(criarBtn.disabled) return;
+        if (!confirm("Criar a máquina? A operação pode levar vários minutos.")) return;
+        ocupado=true; renderizar(); atualizarBotao();
+        const dados=new FormData(form); dados.set("operacao_id",crypto.randomUUID());
+        criarMsg.textContent="Provisionando. Não feche esta página.";
+        try {
+            const r=await fetch("{% url 'laboratorio_criar' %}",{method:"POST",headers:{"X-CSRFToken":csrf},body:dados,cache:"no-store",signal:AbortSignal.timeout(2410000)});
+            const d=await r.json(); if(!r.ok||r.redirected) throw Error(d.erro||"Criação não confirmada");
+            el("senha-inicial").textContent=d.senha_inicial||"Senha não retornada";el("credencial").hidden=false;
+            criarMsg.textContent="Criação respondida. Confira a instância.";
+        } catch(e){criarMsg.textContent=e.message+" Consulte as instâncias antes de repetir.";}
+        finally {await carregar(true); ocupado=false; renderizar(); await capacidadeReal();}
+    });
+    capacidadeReal(); setInterval(capacidadeReal,5000); setInterval(atualizarBotao,1000);
+
+
+    function informar(texto, classe = "secundario") {
+        mensagem.textContent = texto;
+        mensagem.className = classe;
+    }
+
+    function elemento(tag, texto, classe) {
+        const e = document.createElement(tag);
+        e.textContent = texto;
+        if (classe) e.className = classe;
+        return e;
+    }
+
+    function renderizar() {
+        atualizarBotao();
+        lista.replaceChildren();
+
+        if (!instancias.length) {
+            lista.append(
+                elemento("p", "Nenhuma instância carregada.")
+            );
+            return;
+        }
+
+        for (const i of instancias) {
+            const card = elemento("article", "", "instancia");
+
+            card.append(elemento("h2", i.nome));
+
+            card.append(elemento(
+                "p",
+                "Usuário: " + i.usuario
+            ));
+
+            card.append(elemento(
+                "p",
+                "Perfil: " + i.perfil
+            ));
+
+            card.append(elemento("p", "RDP no host: " + (i.porta_rdp ? "127.0.0.1:" + i.porta_rdp : "--")));
+            const classe = i.estado === "disponivel"
+                ? "verde"
+                : i.estado === "falha"
+                ? "vermelho"
+                : "amarelo";
+
+            card.append(elemento(
+                "p",
+                "Estado registrado: " + i.estado,
+                classe
+            ));
+
+            card.append(elemento(
+                "p",
+                "Última atualização: " +
+                new Date(i.atualizado_em).toLocaleString("pt-BR"),
+                "secundario"
+            ));
+
+            const confirmado =
+                confirmadas.get(i.id) === i.atualizado_em;
+
+            const dadosValidos =
+                consultaValida &&
+                Date.now() - ultimaLeitura < 15000;
+
+            const bloqueado =
+                ocupado || consultando || !dadosValidos;
+
+            const acoes = elemento("div", "", "acoes");
+
+            const botoes = [
+                [
+                    "Iniciar",
+                    "iniciar",
+                    confirmado && i.estado === "desligada"
+                ],
+                [
+                    "Desligar",
+                    "desligar",
+                    confirmado && [
+                        "disponivel", "iniciando"
+                    ].includes(i.estado)
+                ],
+                ["Sincronizar", "sincronizar", true],
+                ["Desregistrar", "excluir", confirmado && i.estado === "desligada" && i.nome !== "lab-piloto"]
+            ];
+
+            for (const [rotulo, op, permitido] of botoes) {
+                const b = elemento(
+                    "button", rotulo, "btn-" + op
+                );
+
+                b.type = "button";
+                b.disabled = bloqueado || !permitido;
+
+                b.addEventListener("click", () => operar(i, op));
+
+                acoes.append(b);
+            }
+
+            card.append(acoes);
+            lista.append(card);
+        }
+    }
+
+    async function carregar(silencioso = false) {
+        if (consultando) return false;
+        consultando = true;
+
+        try {
+            const r = await fetch(url, {
+                cache: "no-store",
+                credentials: "same-origin",
+                signal: AbortSignal.timeout(4500)
+            });
+
+            if (!r.ok || r.redirected) {
+                throw new Error("Consulta indisponível.");
+            }
+
+            const d = await r.json();
+
+            if (!Array.isArray(d.instancias)) {
+                throw new Error("Resposta inválida.");
+            }
+
+            instancias = d.instancias;
+            consultaValida = true;
+            ultimaLeitura = Date.now();
+
+            if (!silencioso) {
+                informar(
+                    "Instâncias carregadas: " + instancias.length,
+                    "verde"
+                );
+            }
+
+            return true;
+
+        } catch (e) {
+            consultaValida = false;
+            confirmadas.clear();
+
+            informar(
+                "Não foi possível consultar as instâncias.",
+                "vermelho"
+            );
+
+            return false;
+
+        } finally {
+            consultando = false;
+            renderizar();
+        }
+    }
+
+    async function operar(i, op) {
+        if (
+            ocupado || consultando || !consultaValida ||
+            Date.now() - ultimaLeitura >= 15000
+        ) return;
+
+        if (op === "desligar") {
+            if (!window.confirm(
+                "Desligar a máquina " + i.nome + "?"
+            )) return;
+        }
+
+        let corpo;
+        if (op === "excluir") {
+            const nome = prompt("Desregistrar a máquina (arquivos preservados). Digite o nome: " + i.nome);
+            if (nome !== i.nome) return;
+            corpo = new URLSearchParams({confirmacao:nome});
+        }
+        ocupado = true;
+        confirmadas.delete(i.id);
+        renderizar();
+
+        informar(
+            "Executando " + op + ". Aguarde...",
+            "amarelo"
+        );
+
+        try {
+            const r = await fetch(
+                url + encodeURIComponent(i.id) + "/" + op + "/",
+                {
+                    method: "POST",
+                    body: corpo,
+                    credentials: "same-origin",
+                    headers: {
+                        "X-CSRFToken": csrf
+                    },
+                    signal: AbortSignal.timeout(160000)
+                }
+            );
+
+            if (r.redirected) {
+                throw new Error("Sessão expirada.");
+            }
+
+            const d = await r.json().catch(() => ({}));
+
+            if (!r.ok) {
+                throw new Error(
+                    d.erro || "Operação recusada pelo servidor."
+                );
+            }
+
+            const atualizou = await carregar(true);
+
+            if (!atualizou) {
+                throw new Error(
+                    "Operação respondida, mas estado não confirmado."
+                );
+            }
+
+            const atual = instancias.find(x => x.id === i.id);
+
+            if (atual) {
+                confirmadas.set(atual.id, atual.atualizado_em);
+            }
+
+            informar(
+                "Operação respondida com sucesso: " + op +
+                ". Confira o estado registrado.",
+                "verde"
+            );
+
+        } catch (e) {
+            await carregar(true);
+
+            informar(
+                e.message + " Sincronize antes de tentar novamente.",
+                "vermelho"
+            );
+
+        } finally {
+            ocupado = false;
+            renderizar();
+        }
+    }
+
+    carregar();
+
+    setInterval(() => {
+        if (!ocupado && !consultando) carregar(true);
+    }, 5000);
+
+    setInterval(() => {
+        if (consultaValida &&
+            Date.now() - ultimaLeitura >= 15000) {
+            consultaValida = false;
+            confirmadas.clear();
+            renderizar();
+        }
+    }, 1000);
+})();
 </script>
 
 </body>

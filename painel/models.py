@@ -64,3 +64,12 @@ class AuditoriaDHCP(models.Model):
             f"{self.nome_usuario} - "
             f"{self.acao} - {self.resultado}"
         )
+
+
+class AuditoriaWAF(models.Model):
+    usuario = models.CharField(max_length=150)
+    modo = models.CharField(max_length=20)
+    resultado = models.CharField(max_length=30)
+    data = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        ordering = ["-data"]

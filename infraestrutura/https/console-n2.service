@@ -1,0 +1,17 @@
+[Unit]
+Description=Console N2 Django
+After=network.target
+
+[Service]
+Type=simple
+User=leonardo01
+Group=leonardo01
+WorkingDirectory=/home/leonardo01/console-n2
+ExecStart=/home/leonardo01/console-n2/.venv/bin/python -m gunicorn --workers 2 --threads 4 --timeout 2400 --bind 127.0.0.1:8001 config.wsgi:application
+Restart=on-failure
+RestartSec=5
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
